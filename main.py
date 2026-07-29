@@ -36,6 +36,10 @@ SITES_WITH_PRICE_FILE = "sites_price.json"
 KEYS_FILE = "keys.json"
 HITS_CHANNEL_ID = -1003825986702
 
+# ============ NEW FILES FOR MODIFICATIONS ============
+USER_PROXIES_FILE = "user_proxies.json"
+PROXY_REQ_CONFIG_FILE = "proxy_req_config.json"
+
 # ============ STRIPE AUTH CONFIG ============
 STRIPE_AUTH_SITE = "https://shop.nemaneide.com"
 STRIPE_AUTH_PK = "pk_live_51ROOSi03FG8Au2CBvmO4o6DP0qA0RZrRrfZOnaBDsGPJGmufqblXi5kMzp8RwDVwaKd8ggjdazNJV7X72tBgnoFs00BuEsszoz"
@@ -142,6 +146,90 @@ FLAGS = {
     'VN': '🇻🇳', 'VU': '🇻🇺', 'WF': '🇼🇫', 'WS': '🇼🇸', 'XK': '🇽🇰',
     'YE': '🇾🇪', 'YT': '🇾🇹', 'ZA': '🇿🇦', 'ZM': '🇿🇲', 'ZW': '🇿🇼'
 }
+
+# ============ USER PROXY SYSTEM ============
+def load_user_proxies():
+    if not os.path.exists(USER_PROXIES_FILE):
+        return {}
+    try:
+        with open(USER_PROXIES_FILE, 'r') as f:
+            return json.load(f)
+    except:
+        return {}
+
+async def save_user_proxies(data):
+    async with aiofiles.open(USER_PROXIES_FILE, 'w') as f:
+        await f.write(json.dumps(data, indent=4))
+
+def get_user_proxy(user_id):
+    data = load_user_proxies()
+    return data.get(str(user_id), None)
+
+async def set_user_proxy(user_id, proxy, status="alive"):
+    data = load_user_proxies()
+    data[str(user_id)] = {"proxy": proxy, "status": status}
+    await save_user_proxies(data)
+
+async def mark_user_proxy_dead(user_id):
+    data = load_user_proxies()
+    if str(user_id) in data:
+        data[str(user_id)]["status"] = "dead"
+        await save_user_proxies(data)
+
+# ============ PROXY REQUIREMENT CONFIG ============
+def load_proxy_req_config():
+    if not os.path.exists(PROXY_REQ_CONFIG_FILE):
+        # Default: OFF
+        return {"enabled": False}
+    try:
+        with open(PROXY_REQ_CONFIG_FILE, 'r') as f:
+            return json.load(f)
+    except:
+        return {"enabled": False}
+
+async def save_proxy_req_config(config):
+    async with aiofiles.open(PROXY_REQ_CONFIG_FILE, 'w') as f:
+        await f.write(json.dumps(config, indent=4))
+
+def is_proxy_req_enabled():
+    config = load_proxy_req_config()
+    return config.get("enabled", False)
+
+# ============ FORCE JOIN HELPER ============
+async def check_force_join(user_id):
+    """
+    Returns True if user has joined both channel and group.
+    Returns False if not.
+    """
+    try:
+        await bot(GetParticipantRequest(CHANNEL_ID, user_id))
+        await bot(GetParticipantRequest(GROUP_ID, user_id))
+        return True
+    except UserNotParticipantError:
+        return False
+    except:
+        return False
+
+async def send_force_join_message(event):
+    """Send the force join message using existing style."""
+    buttons = [
+        [
+            Button.url("💎 Join Channel", CHANNEL_LINK, style="primary", icon=5361734213370396027),
+            Button.url("💬 Join Group", GROUP_LINK, style="primary", icon=5361734213370396027)
+        ],
+        [Button.inline("☑️ Verify Joined", data=b"verify_join", style="success", icon=5445408306669582934)]
+    ]
+    await event.reply(
+        """
+🔗 𝗝𝗢𝗜𝗡 𝗥𝗘𝗤𝗨𝗜𝗥𝗘𝗗
+━━━━━━━━━━━━━━
+𝗝𝗼𝗶𝗻 𝗼𝘂𝗿 𝗰𝗵𝗮𝗻𝗻𝗲𝗹 & 𝗴𝗿𝗼𝘂𝗽 𝘁𝗼 𝘂𝘀𝗲 𝘁𝗵𝗶𝘀 𝗯𝗼𝘁.
+━━━━━━━━━━━━━━
+ 𝟭. 𝗝𝗼𝗶𝗻 𝗯𝗼𝘁𝗵 𝘂𝘀𝗶𝗻𝗴 𝘁𝗵𝗲 𝗯𝘂𝘁𝘁𝗼𝗻𝘀 𝗯𝗲𝗹𝗼𝘄
+ 𝟮. 𝗧𝗮𝗽 𝗝𝗼𝗶𝗻𝗲𝗱 𝘁𝗼 𝘃𝗲𝗿𝗶𝗳𝘆
+""",
+        buttons=buttons
+    )
 
 # ================= FORCE JOIN SYSTEM =================
 @bot.on(events.NewMessage(pattern='/start'))
@@ -265,7 +353,6 @@ def load_proxies():
     lines = get_file_lines(PROXY_FILE)
     cleaned = []
     for line in lines:
-        # remove numbering like "115. "
         line = re.sub(r'^\d+\.\s*', '', line.strip())
         cleaned.append(line)
     return cleaned
@@ -552,11 +639,6 @@ def _stripe_rnd(k):
     return ''.join(random.choices(string.hexdigits.lower(), k=k))
 
 def run_stripe_auth(inp, proxy=None):
-    """
-    Stripe Auth checker engine from aull3.py.
-    Uses bot.py proxy format: ip:port:user:pass or ip:port
-    Returns (status, message) — status in: APPROVED, DECLINED, ERROR
-    """
     p = inp.strip().split('|')
     if len(p) != 4:
         return "ERROR", "Invalid format"
@@ -697,10 +779,6 @@ def run_stripe_auth(inp, proxy=None):
 
 
 async def check_stripe_auth_with_retry(card, proxies, max_retries=20):
-    """
-    Async wrapper for run_stripe_auth().
-    Mirrors check_card_with_retry() — same proxy rotation, same retry logic.
-    """
     if not proxies:
         return {
             'status': 'Dead', 'message': 'No proxies available',
@@ -726,7 +804,6 @@ async def check_stripe_auth_with_retry(card, proxies, max_retries=20):
                     'card': card, 'gateway': 'Stripe Auth', 'price': '-', 'price_value': 0
                 }
             else:
-                # ERROR → retry
                 if attempt < max_retries - 1:
                     await asyncio.sleep(2)
                 continue
@@ -1049,11 +1126,6 @@ async def start_mass_check(user_id, cards, sites, event):
 
 
 async def start_st_mass_check(user_id, cards, event):
-    """
-    Mirror of start_mass_check() but uses check_stripe_auth_with_retry().
-    Reuses: update_progress, send_final_results, send_realtime_hit,
-            send_hit_to_channel, active_sessions, SHOPIFY_SESSION_RESULTS.
-    """
     proxies = load_proxies()
     if not proxies:
         await event.edit(premium_emoji("❌ Nᴏ ᴘʀᴏxɪᴇs ᴀᴠᴀɪʟᴀʙʟᴇ!"), parse_mode='html')
@@ -1422,302 +1494,206 @@ async def show_home(event):
     buttons = get_main_menu_keyboard(user_id)
     await event.reply(premium_emoji(welcome_text), buttons=buttons, parse_mode='html')
 
-@bot.on(events.CallbackQuery(data=b"show_cmds"))
-async def show_commands_callback(event):
-    commands_text = """📋 Usᴇʀ Cᴏᴍᴍᴀɴᴅs
+# ============ NEW ADMIN COMMANDS: Proxy Requirement Toggle ============
+@bot.on(events.NewMessage(pattern='/onproxyreq'))
+async def enable_proxy_req(event):
+    if event.sender_id not in ADMIN_ID:
+        return
+    config = load_proxy_req_config()
+    config['enabled'] = True
+    await save_proxy_req_config(config)
+    await event.reply(premium_emoji("✅ Proxy Requirement Enabled"), parse_mode='html')
 
-🛒 Sʜᴏᴘɪғʏ
-├─ <code>/cc ᴄᴄ|ᴍᴍ|ʏʏ|ᴄᴠᴠ</code> → Cʜᴇᴄᴋ sɪɴɢʟᴇ ᴄᴀʀᴅ
-└─ <code>/chk</code> → Mᴀss ᴄʜᴇᴄᴋ ғʀᴏᴍ .ᴛxᴛ ғɪʟᴇ
+@bot.on(events.NewMessage(pattern='/offproxyreq'))
+async def disable_proxy_req(event):
+    if event.sender_id not in ADMIN_ID:
+        return
+    config = load_proxy_req_config()
+    config['enabled'] = False
+    await save_proxy_req_config(config)
+    await event.reply(premium_emoji("✅ Proxy Requirement Disabled"), parse_mode='html')
 
-🔐 Sᴛʀɪᴘᴇ Aᴜᴛʜ
-├─ <code>/st ᴄᴄ|ᴍᴍ|ʏʏ|ᴄᴠᴠ</code> → Cʜᴇᴄᴋ sɪɴɢʟᴇ ᴄᴀʀᴅ
-└─ <code>/mst</code> → Mᴀss ᴄʜᴇᴄᴋ ғʀᴏᴍ .ᴛxᴛ ғɪʟᴇ
-
-🔑 Kᴇʏ Sʏsᴛᴇᴍ
-└─ <code>/redeem Kᴇʏ</code> → Rᴇᴅᴇᴇᴍ ᴀ ᴘʀᴇᴍɪᴜᴍ ᴋᴇʏ"""
-    buttons = [[Button.inline(" Bᴀᴄᴋ", b"main_menu", style="danger", icon=5445365692004071819)]]
-    await event.edit(premium_emoji(commands_text), buttons=buttons, parse_mode='html')
-
-@bot.on(events.CallbackQuery(data=b"show_gates"))
-async def show_gates_callback(event):
-    commands_text = """📋 Gates
-
-🛒 𝗧𝗼𝘁𝗮𝗹 𝗚𝗮𝘁𝗲𝘀: 2
-├─ 𝗖𝗵𝗮𝗿𝗴𝗲
-└─ Auth
-━━━━━━━━━━━━━━
-└─👆🏻 Select Gates"""
-    buttons = [
-        [Button.inline("➤ Charge", b"Charge1", style="primary", icon=5445408306669582934),
-         Button.inline("➤ Auth", b"Auth1", style="primary", icon=5445350109862720603)],
-        [Button.inline("Bᴀᴄᴋ", b"main_menu", style="danger", icon=5445365692004071819)]
-    ]
-    await event.edit(premium_emoji(commands_text), buttons=buttons, parse_mode='html')
-
-@bot.on(events.CallbackQuery(data=b"admin_panel"))
-async def admin_panel_callback(event):
+# ============ /addproxy - OPEN TO ALL USERS ============
+@bot.on(events.NewMessage(pattern='/addproxy'))
+async def add_proxy_command(event):
     user_id = event.sender_id
-    if user_id not in ADMIN_ID:
-        await event.answer("❌ Aᴄᴄᴇss Dᴇɴɪᴇᴅ. Aᴅᴍɪɴ ᴏɴʟʏ.", alert=True)
-        return
-    admin_text = """👑 <b>Aᴅᴍɪɴ Pᴀɴᴇʟ</b>
+    # NO admin check - open to everyone
 
-📋 <b>Pʀᴇᴍɪᴜᴍ Mᴀɴᴀɢᴇᴍᴇɴᴛ</b>
-├─ <code>/addpremium ᴜsᴇʀ_ɪᴅ</code> → Aᴅᴅ ᴜsᴇʀ ᴛᴏ ᴘʀᴇᴍɪᴜᴍ
-├─ <code>/removepremium ᴜsᴇʀ_ɪᴅ</code> → Rᴇᴍᴏᴠᴇ ᴜsᴇʀ ғʀᴏᴍ ᴘʀᴇᴍɪᴜᴍ
-└─ <code>/genkeys ᴀᴍᴏᴜɴᴛ ʜᴏᴜʀs ᴜsᴇʀ_ʟɪᴍɪᴛ</code> → Gᴇɴᴇʀᴀᴛᴇ ᴘʀᴇᴍɪᴜᴍ ᴋᴇʏs
+    text = event.message.text.strip()
+    lines = text.split('\n')
 
-🌐 <b>Sɪᴛᴇs Mᴀɴᴀɢᴇᴍᴇɴᴛ</b>
-├─ <code>/addsites</code> → Rᴇᴘʟʏ ᴛᴏ .ᴛxᴛ ғɪʟᴇ ᴛᴏ ᴜᴘʟᴏᴀᴅ sɪᴛᴇs
-├─ <code>/site</code> → Cʜᴇᴄᴋ & ʀᴇᴍᴏᴠᴇ ᴅᴇᴀᴅ sɪᴛᴇs
-├─ <code>/rm ᴜʀʟ</code> → Rᴇᴍᴏᴠᴇ sᴘᴇᴄɪғɪᴄ sɪᴛᴇ
-├─ <code>/setfilter shopify_global ᴍɪɴ-ᴍᴀx \"Nᴀᴍᴇ\"</code> → Aᴅᴅ ᴘʀɪᴄᴇ ғɪʟᴛᴇʀ
-├─ <code>/listfilters</code> → Vɪᴇᴡ ᴀʟʟ ғɪʟᴛᴇʀs
-└─ <code>/removefilter ɢᴀᴛᴇᴡᴀʏ ɴᴜᴍʙᴇʀ</code> → Rᴇᴍᴏᴠᴇ ᴀ ғɪʟᴛᴇʀ
-
-🔌 Pʀᴏxʏ Mᴀɴᴀɢᴇᴍᴇɴᴛ
-├─ <code>/proxy</code> → Cʜᴇᴄᴋ & ʀᴇᴍᴏᴠᴇ ᴅᴇᴀᴅ ᴘʀᴏxɪᴇs
-├─ <code>/addproxy</code> → Aᴅᴅ ᴘʀᴏxɪᴇs
-├─ <code>/txtproxy</code> → Rᴇᴘʟʏ ᴛᴏ .ᴛxᴛ ғɪʟᴇ to upload proxy
-├─ <code>/chkproxy ᴘʀᴏxʏ</code> → Cʜᴇᴄᴋ sɪɴɢʟᴇ ᴘʀᴏxʏ
-├─ <code>/rmproxy ᴘʀᴏxʏ</code> → Rᴇᴍᴏᴠᴇ sɪɴɢʟᴇ ᴘʀᴏxʏ
-├─ <code>/rmproxyindex 1,2,3</code> → Rᴇᴍᴏᴠᴇ ʙʏ ɪɴᴅᴇx
-├─ <code>/clearproxy</code> → Rᴇᴍᴏᴠᴇ ᴀʟʟ ᴘʀᴏxɪᴇs
-
-📊 <b>Bᴏᴛ Sᴛᴀᴛɪsᴛɪᴄs</b>
-└─ <code>/stats</code> → Sʜᴏᴡ ʙᴏᴛ sᴛᴀᴛɪsᴛɪᴄs
-
-📢 <b>Broadcast</b>
-└─ <code>/broadcast</code> → Rᴇᴘʟʏ ᴛᴏ ᴀ ᴍᴇssᴀɢᴇ ᴛᴏ sᴇɴᴅ ᴛᴏ ᴀʟʟ ᴜsᴇʀs
-
-📋<b>All</b>
-├─ <code>/getusers</code> → Gᴇᴛ ᴀʟʟ ᴜsᴇʀs
-└─ <code>/getproxy</code> → Gᴇᴛ ᴀʟʟ ᴘʀᴏxɪᴇs
-└─ <code>/getsites</code> → Dᴏᴡɴʟᴏᴀᴅ ᴄᴜʀʀᴇɴᴛ sɪᴛᴇs.ᴛxᴛ
-└─ <code>/listpremium</code> → Lɪsᴛ ᴀʟʟ ᴘʀᴇᴍɪᴜᴍ ᴜsᴇʀs
-
-🔧 <b>Hɪᴛs Mᴀɴᴀɢᴇᴍᴇɴᴛ</b>
-├─ <code>/rahts ᴄʜᴀɴɴᴇʟ_ɪᴅ</code> → Sᴇᴛ ʜɪᴛs ᴄʜᴀɴɴᴇʟ
-└─ <code>/onhtt</code> → Tᴏɢɢʟᴇ ʜɪᴛs ᴏɴ/ᴏғғ
-└─ <code>/tux</code> → verify"""
-    buttons = [[Button.inline(" Bᴀᴄᴋ", b"main_menu", style="danger", icon=5445365692004071819)]]
-    await event.edit(premium_emoji(admin_text), buttons=buttons, parse_mode='html')
-
-@bot.on(events.CallbackQuery(data=b"main_menu"))
-async def main_menu_callback(event):
-    user_id = event.sender_id
-    try:
-        sender = await event.get_sender()
-        username = sender.username if sender.username else "User"
-    except:
-        username = "User"
-    is_prem = is_premium(user_id)
-    plan = "🆓 Fʀᴇᴇ" if not is_prem else "⭐ Pʀᴇᴍɪᴜᴍ"
-    sites_data = await load_sites_with_price()
-    total_sites = len(sites_data)
-    filters = await load_price_filters()
-    gateway_filters = filters.get('shopify_global', DEFAULT_FILTERS)
-    filter_text = ""
-    for f in gateway_filters:
-        if f.get('all', False):
-            count = total_sites
-        else:
-            count = len([s for s in sites_data if f['min'] <= s.get('price', 0) < f['max']])
-        filter_text += f"   ┣ {f['name']}  {count}\n"
-    welcome_text = f"""━━━━━━━━━━━━━━
-☆ 𝗪𝗲𝗹𝗰𝗼𝗺𝗲 𝘁𝗼 Shopi X 𝗕𝗼𝘁 
-
-✧ 𝗘𝘃𝗲𝗿𝘆𝘁𝗵𝗶𝗻𝗴 𝘆𝗼𝘂 𝗻𝗲𝗲𝗱 𝗶𝗻 𝗼𝗻𝗲 𝗽𝗹𝗮𝗰𝗲
-✯ 𝗛𝗶𝗴𝗵-𝘀𝗽𝗲𝗲𝗱 Shopify 𝗴𝗮𝘁𝗲𝘄𝗮𝘆 𝗰𝗵𝗲𝗰𝗸𝗲𝗿
-⍟   New Tools included 
-━━━━━━━━━━━━━━
- Vᴇʀsɪᴏɴ -»2.0 🚀
-━━━━━━━━━━━━━━"""
-    buttons = get_main_menu_keyboard(user_id)
-    await event.edit(premium_emoji(welcome_text), buttons=buttons, parse_mode='html')
-
-@bot.on(events.CallbackQuery(data=b"tools_menu"))
-async def tools_menu_callback(event):
-    tools_text = """🛠️ <b>Tᴏᴏʟs Mᴇɴᴜ • Pᴀɢᴇ 1/3</b>
-
-📂 <b>Fɪʟᴇ Mᴀɴᴀɢᴇᴍᴇɴᴛ</b>
-├─ <code>/split</code> → Sᴘʟɪᴛ ᴄᴀʀᴅs ɪɴᴛᴏ ᴘᴀʀᴛs
-│    <code>/split 500</code> (ʀᴇᴘʟʏ ᴛᴏ ғɪʟᴇ)
-├─ <code>/merge</code> → Mᴇʀɢᴇ ᴍᴜʟᴛɪᴘʟᴇ ғɪʟᴇs
-│    <code>/merge</code> (ʀᴇᴘʟʏ ᴛᴏ ғɪʟᴇs)
-├─ <code>/collect</code> → Cᴏʟʟᴇᴄᴛ ᴄᴀʀᴅs ғʀᴏᴍ ᴍᴇssᴀɢᴇs
-│    <code>/collect</code> (ᴛʜᴇɴ sᴇɴᴅ ᴄᴀʀᴅs)
-└─ <code>/clean</code> → Cʟᴇᴀɴ ᴄᴀʀᴅs (ʀᴇᴍᴏᴠᴇ ᴇxᴘɪʀᴇᴅ)
-     <code>/clean</code> (ʀᴇᴘʟʏ ᴛᴏ ғɪʟᴇ)"""
-    buttons = [
-        [Button.inline("Pᴀɢᴇ 2", b"tools_menu_page2", style="primary", icon=5445408306669582934)],
-        [Button.inline("Bᴀᴄᴋ", b"main_menu", style="danger", icon=5445365692004071819)]
-    ]
-    await event.edit(premium_emoji(tools_text), buttons=buttons, parse_mode='html')
-
-@bot.on(events.CallbackQuery(data=b"Charge1"))
-async def charge1_callback(event):
-    tools_text = """🛠️ <b>Charge</b>
-
-1. <b>𝘼𝙪𝙩𝙤 𝙎𝙝𝙤𝙥𝙞𝙛𝙮</b>
-├─ <code>/cc</code>  → Cʜᴇᴄᴋ sɪɴɢʟᴇ ᴄᴀʀᴅ
-                        (ᴄᴄ|ᴍᴍ|ʏʏ|ᴄᴠᴠ)
-├─ <code>/chk</code> → Mᴀss ᴄʜᴇᴄᴋ ғʀᴏᴍ .ᴛxᴛ ғɪʟᴇ
-                        (ʀᴇᴘʟʏ ᴛᴏ ғɪʟᴇs)"""
-    buttons = [[Button.inline("Bᴀᴄᴋ", b"show_gates", style="danger", icon=5445365692004071819)]]
-    await event.edit(premium_emoji(tools_text), buttons=buttons, parse_mode='html')
-
-@bot.on(events.CallbackQuery(data=b"Auth1"))
-async def auth1_callback(event):
-    tools_text = """🛠️ <b>Stripe Auth</b>
-
-1. <b>Stripe Auth</b>
-├─ <code>/st</code>  → Cʜᴇᴄᴋ sɪɴɢʟᴇ ᴄᴀʀᴅ
-                        (ᴄᴄ|ᴍᴍ|ʏʏ|ᴄᴠᴠ)
-├─ <code>/mst</code> → Mᴀss ᴄʜᴇᴄᴋ ғʀᴏᴍ .ᴛxᴛ ғɪʟᴇ
-                        (ʀᴇᴘʟʏ ᴛᴏ ғɪʟᴇs)"""
-    buttons = [[Button.inline("Bᴀᴄᴋ", b"show_gates", style="danger", icon=5445365692004071819)]]
-    await event.edit(premium_emoji(tools_text), buttons=buttons, parse_mode='html')
-
-@bot.on(events.CallbackQuery(data=b"show_plan"))
-async def show_plan_callback(event):
-    user = await event.get_sender()
-    user_id = user.id
-    username = user.username if user.username else "No Username"
-    if is_premium(user_id):
-        plan = "✧ Key User"
-    else:
-        plan = "Free"
-    text = (
-        "<b>💎 MY PLAN</b>\n"
-        "━━━━━━━━━━━━━━\n"
-        "<blockquote>\n"
-        f"👤 <b>Username:</b> @{username}\n"
-        f"🆔 <b>User ID:</b> <code>{user_id}</code>\n"
-        f"💎 <b>Current Plan:</b> {plan}\n"
-        f"🎟 <b>Redeem Status:</b> <code>{'Active' if plan != 'Free' else 'Not Redeemed'}</code>\n"
-        f"⚡ <b>Status:</b> <code>ONLINE</code>\n"
-        f"🚀 <b>Version:</b> 2.0\n"
-        "</blockquote>\n"
-        "━━━━━━━━━━━━━━"
-    )
-    buttons = [[Button.inline(" Bᴀᴄᴋ", b"main_menu", style="danger", icon=5445365692004071819)]]
-    await event.edit(premium_emoji(text), buttons=buttons, parse_mode='html')
-
-@bot.on(events.CallbackQuery(data=b"show_help"))
-async def show_help_callback(event):
-    text = (
-        "<b>⚙ HELP</b>\n"
-        "━━━━━━━━━━━━━━\n"
-        "<blockquote>\n"
-        "⚠ <b>Common Errors</b>\n"
-        "• Invalid card format\n"
-        "• Site not supported\n"
-        "• Registration Failed\n"
-        "• Premium access required\n"
-        "• Site timeout\n"
-        "• Dead proxy\n"
-        "</blockquote>"
-        "━━━━━━━━━━━━━━\n"
-        "🔑 Kᴇʏ Sʏsᴛᴇᴍ\n"
-        "└─ <code>/redeem Kᴇʏ</code> → Rᴇᴅᴇᴇᴍ ᴀ ᴘʀᴇᴍɪᴜᴍ ᴋᴇʏ"
-    )
-    buttons = [[Button.inline(" Bᴀᴄᴋ", b"main_menu", style="danger", icon=5445365692004071819)]]
-    await event.edit(premium_emoji(text), buttons=buttons, parse_mode='html')
-
-@bot.on(events.CallbackQuery(data=b"tools_menu_page2"))
-async def tools_menu_page2_callback(event):
-    tools_text = """🛠️ <b>Tᴏᴏʟs Mᴇɴᴜ • Pᴀɢᴇ 2/3</b>
-
-🔍 <b>Lᴏᴏᴋᴜᴘ</b>
-├─ <code>/bin</code> → BIN ɪɴғᴏʀᴍᴀᴛɪᴏɴ
-│    <code>/bin 415920</code>
-├─ <code>/sk</code> → Sᴛʀɪᴘᴇ Kᴇʏ Cʜᴇᴄᴋ
-│    <code>/sk pk_live_xxxxxxxxxxxx</code>
-⚡ <b>Gᴇɴᴇʀᴀᴛᴏʀ</b>
-└─ <code>/gen</code> → Gᴇɴᴇʀᴀᴛᴇ ᴄᴀʀᴅs
-     <code>/gen 415920 10</code>"""
-    buttons = [
-        [Button.inline("Pᴀɢᴇ 1", b"tools_menu", style="primary", icon=5445408306669582934),
-         Button.inline("Pᴀɢᴇ 3", b"tools_menu_page3", style="primary", icon=5445350109862720603)]
-    ]
-    await event.edit(premium_emoji(tools_text), buttons=buttons, parse_mode='html')
-
-@bot.on(events.CallbackQuery(data=b"tools_menu_page3"))
-async def tools_menu_page3_callback(event):
-    tools_text = """🛠️ <b>Tᴏᴏʟs Mᴇɴᴜ • Pᴀɢᴇ 3/3</b>
-
-🌐 <b>IP & Dᴀᴛᴀ Tᴏᴏʟs</b>
-├─ <code>/ip</code> → IP Lᴏᴏᴋᴜᴘ
-│   <code>/ip 8.8.8.8</code>
-├─ <code>/fake</code> → Gᴇɴᴇʀᴀᴛᴇ Fᴀᴋᴇ Dᴀᴛᴀ
-│    <code>/fake us</code>
-├─ <code>/scg</code> → Sᴄᴀɴ sɪᴛᴇ ғᴏʀ ɢᴀᴛᴇᴡᴀʏs
-│    <code>/scg https://example.com</code>
-└─ <code>/iban</code> → IBAN Vᴀʟɪᴅᴀᴛᴏʀ
-     <code>/iban GB82WEST12345698765432</code>"""
-    buttons = [
-        [Button.inline("Pᴀɢᴇ 2", b"tools_menu_page2", style="primary", icon=5445408306669582934)],
-        [Button.inline("Bᴀᴄᴋ", b"main_menu", style="danger", icon=5445365692004071819)]
-    ]
-    await event.edit(premium_emoji(tools_text), buttons=buttons, parse_mode='html')
-
-@bot.on(events.CallbackQuery(pattern=rb"price_fltr:(\d+):(\d+)"))
-async def price_filter_callback(event):
-    match = event.pattern_match
-    filter_index = int(match.group(1).decode())
-    user_id = int(match.group(2).decode())
-    if event.sender_id != user_id:
-        await event.answer("❌ Nᴏᴛ ʏᴏᴜʀ ғɪʟᴇ!", alert=True)
-        return
-    if user_id not in TEMP_FILE_DATA:
-        await event.edit(premium_emoji("❌ Fɪʟᴇ ɴᴏᴛ ғᴏᴜɴᴅ! Pʟᴇᴀsᴇ ᴜᴘʟᴏᴀᴅ ᴀɢᴀɪɴ."), parse_mode='html')
-        return
-    filters = await load_price_filters()
-    gateway_filters = filters.get('shopify_global', DEFAULT_FILTERS)
-    if filter_index >= len(gateway_filters):
-        await event.answer("❌ Iɴᴠᴀʟɪᴅ ғɪʟᴛᴇʀ!", alert=True)
-        return
-    selected_filter = gateway_filters[filter_index]
-    file_data = TEMP_FILE_DATA.pop(user_id)
-    cards = file_data['cards']
-    file_path = file_data['file_path']
-    if os.path.exists(file_path):
+    # Check if user is adding their own proxy (single line after command)
+    # or admin is adding bulk proxies
+    if user_id in ADMIN_ID:
+        # Admin flow: bulk add with testing
         try:
-            os.remove(file_path)
-        except:
-            pass
-    sites_data = await load_sites_with_price()
-    if not sites_data:
-        await event.edit(premium_emoji("❌ Nᴏ sɪᴛᴇs ғᴏᴜɴᴅ ᴡɪᴛʜ ᴘʀɪᴄᴇs! Rᴜɴ /sɪᴛᴇ ғɪʀsᴛ."), parse_mode='html')
-        return
-    if not selected_filter.get('all', False):
-        filtered_sites = [s['url'] for s in sites_data if selected_filter['min'] <= s.get('price', 0) < selected_filter['max']]
-        sites_to_use = filtered_sites
+            args = lines
+            if len(args) < 2:
+                await event.reply(premium_emoji("❌ Usᴀɢᴇ: <code>/addproxy</code> ғᴏʟʟᴏᴡᴇᴅ ʙʏ ᴘʀᴏxɪᴇs, ᴏɴᴇ ᴘᴇʀ ʟɪɴᴇ."), parse_mode='html')
+                return
+            proxies_to_add = [line.strip() for line in args[1:] if line.strip()]
+            if not proxies_to_add:
+                await event.reply(premium_emoji("❌ Nᴏ ᴘʀᴏxɪᴇs ᴘʀᴏᴠɪᴅᴇᴅ."), parse_mode='html')
+                return
+            status_msg = await event.reply(premium_emoji(f"🔄 Cʜᴇᴄᴋɪɴɢ {len(proxies_to_add)} ᴘʀᴏxɪᴇs ʙᴇғᴏʀᴇ ᴀᴅᴅɪɴɢ..."), parse_mode='html')
+            current_proxies = load_proxies()
+            alive_proxies = []
+            dead_proxies = []
+            already_exists = []
+            for i, proxy in enumerate(proxies_to_add, 1):
+                if proxy in current_proxies:
+                    already_exists.append(proxy)
+                    continue
+                await status_msg.edit(premium_emoji(f"🔄 Cʜᴇᴄᴋɪɴɢ [{i}/{len(proxies_to_add)}]: <code>{proxy[:30]}...</code>"), parse_mode='html')
+                result = await test_proxy(proxy)
+                if result['status'] == 'alive':
+                    alive_proxies.append(proxy)
+                    await status_msg.edit(premium_emoji(f"✅ Aʟɪᴠᴇ: <code>{proxy[:30]}...</code>\n\n📊 Aʟɪᴠᴇ: {len(alive_proxies)} | Dᴇᴀᴅ: {len(dead_proxies)}"), parse_mode='html')
+                else:
+                    dead_proxies.append(proxy)
+                    await status_msg.edit(premium_emoji(f"❌ Dᴇᴀᴅ: <code>{proxy[:30]}...</code>\n\n📊 Aʟɪᴠᴇ: {len(alive_proxies)} | Dᴇᴀᴅ: {len(dead_proxies)}"), parse_mode='html')
+                await asyncio.sleep(2)
+            if alive_proxies:
+                async with aiofiles.open(PROXY_FILE, 'a') as f:
+                    for proxy in alive_proxies:
+                        await f.write(f"{proxy}\n")
+            result_text = f"""✅ Pʀᴏxʏ Cʜᴇᴄᴋ & Aᴅᴅ Cᴏᴍᴘʟᴇᴛᴇ!
+
+📊 Rᴇsᴜʟᴛs:
+   ┣ ✅ Aʟɪᴠᴇ (Aᴅᴅᴇᴅ): {len(alive_proxies)}
+   ┣ ❌ Dᴇᴀᴅ (Iɢɴᴏʀᴇᴅ): {len(dead_proxies)}
+   ┣ ⚠️ Exɪsᴛɪɴɢ (Sᴋɪᴘᴘᴇᴅ): {len(already_exists)}
+   ┗ 📁 Tᴏᴛᴀʟ ɪɴ ᴘʀᴏxʏ.ᴛxᴛ: {len(load_proxies())}"""
+            await status_msg.edit(premium_emoji(result_text), parse_mode='html')
+        except Exception as e:
+            await event.reply(premium_emoji(f"❌ Eʀʀᴏʀ: {e}"), parse_mode='html')
+
     else:
-        sites_to_use = [s['url'] for s in sites_data]
-    if not sites_to_use:
-        await event.edit(premium_emoji(f"❌ Nᴏ sɪᴛᴇs ғᴏᴜɴᴅ ɪɴ ʀᴀɴɢᴇ {selected_filter['name']}!"), parse_mode='html')
-        return
-    await event.edit(premium_emoji(f"🚀 Sᴛᴀʀᴛɪɴɢ ᴄʜᴇᴄᴋ ᴡɪᴛʜ ғɪʟᴛᴇʀ: {selected_filter['name']}\n\n📊 Sɪᴛᴇs: {len(sites_to_use)}\n💳 Cᴀʀᴅs: {len(cards)}"), parse_mode='html')
-    await start_mass_check(user_id, cards, sites_to_use, event)
-    await event.answer(f"✅ Sᴛᴀʀᴛᴇᴅ ᴄʜᴇᴄᴋ ᴡɪᴛʜ {len(sites_to_use)} sɪᴛᴇs!", alert=False)
+        # ✅ Normal user flow: supports up to 20 proxies at once
+        parts = text.split(None, 1)
+        if len(parts) < 2 or not parts[1].strip():
+            await event.reply(premium_emoji(
+                "❌ Usᴀɢᴇ:\n"
+                "<code>/addproxy ip:port:username:password</code>\n"
+                "Oʀ ᴡɪᴛʜᴏᴜᴛ ᴀᴜᴛʜ:\n"
+                "<code>/addproxy ip:port</code>\n\n"
+                "📋 Mᴜʟᴛɪᴘʟᴇ ᴘʀᴏxɪᴇs (ᴍᴀx 20):\n"
+                "<code>/addproxy ip:port:user:pass\n"
+                "ip:port:user:pass\n"
+                "ip:port</code>"
+            ), parse_mode='html')
+            return
 
-@bot.on(events.CallbackQuery(data=b"cancel_filter"))
-async def cancel_filter_callback(event):
-    user_id = event.sender_id
-    if user_id in TEMP_FILE_DATA:
-        file_data = TEMP_FILE_DATA.pop(user_id)
-        if os.path.exists(file_data['file_path']):
-            try:
-                os.remove(file_data['file_path'])
-            except:
-                pass
-    await event.edit(premium_emoji("❌ Cᴀɴᴄᴇʟʟᴇᴅ."), parse_mode='html')
-    await event.answer("✅ Cᴀɴᴄᴇʟʟᴇᴅ", alert=True)
+        # Extract all proxy lines (skip first line which is the command)
+        raw_lines = parts[1].strip().split('\n')
+        proxy_list = [line.strip() for line in raw_lines if line.strip()]
 
-# ============ /cc COMMAND (UNCHANGED) ============
+        # ✅ Limit to 20 proxies max
+        MAX_PROXIES = 20
+        if len(proxy_list) > MAX_PROXIES:
+            await event.reply(premium_emoji(
+                f"⚠️ Mᴀxɪᴍᴜᴍ {MAX_PROXIES} ᴘʀᴏxɪᴇs ᴀʟʟᴏᴡᴇᴅ ᴀᴛ ᴏɴᴄᴇ!\n\n"
+                f"Yᴏᴜ sᴇɴᴛ {len(proxy_list)} ᴘʀᴏxɪᴇs.\n"
+                f"Pʟᴇᴀsᴇ sᴇɴᴅ ᴍᴀx {MAX_PROXIES} ᴀᴛ ᴀ ᴛɪᴍᴇ."
+            ), parse_mode='html')
+            return
+
+        # ✅ Validate all proxy formats first
+        invalid_proxies = []
+        valid_proxies = []
+        for proxy in proxy_list:
+            proxy_parts = proxy.split(':')
+            if len(proxy_parts) not in [2, 4]:
+                invalid_proxies.append(proxy)
+            else:
+                valid_proxies.append(proxy)
+
+        if invalid_proxies:
+            invalid_text = "\n".join([f"<code>{p[:40]}</code>" for p in invalid_proxies[:5]])
+            await event.reply(premium_emoji(
+                f"❌ Iɴᴠᴀʟɪᴅ ᴘʀᴏxʏ ғᴏʀᴍᴀᴛ ᴅᴇᴛᴇᴄᴛᴇᴅ!\n\n"
+                f"Iɴᴠᴀʟɪᴅ:\n{invalid_text}\n\n"
+                f"Usᴇ: <code>ip:port:username:password</code>\n"
+                f"Oʀ: <code>ip:port</code>"
+            ), parse_mode='html')
+            return
+
+        if not valid_proxies:
+            await event.reply(premium_emoji("❌ Nᴏ ᴠᴀʟɪᴅ ᴘʀᴏxɪᴇs ғᴏᴜɴᴅ!"), parse_mode='html')
+            return
+
+        # ✅ If only 1 proxy
+        if len(valid_proxies) == 1:
+            proxy = valid_proxies[0]
+            status_msg = await event.reply(
+                premium_emoji(f"🔄 Cʜᴇᴄᴋɪɴɢ ʏᴏᴜʀ ᴘʀᴏxʏ..."),
+                parse_mode='html'
+            )
+            result = await test_proxy(proxy)
+            if result['status'] == 'alive':
+                await set_user_proxy(user_id, proxy, status="alive")
+                await status_msg.edit(premium_emoji(
+                    f"✅ Pʀᴏxʏ Aᴅᴅᴇᴅ Sᴜᴄᴄᴇssғᴜʟʟʏ!\n\n"
+                    f"<code>{proxy}</code>\n\n"
+                    f"Yᴏᴜ ᴄᴀɴ ɴᴏᴡ ᴜsᴇ /cc"
+                ), parse_mode='html')
+            else:
+                await status_msg.edit(premium_emoji(
+                    f"❌ Pʀᴏxʏ ɪs DEAD!\n\n"
+                    f"<code>{proxy}</code>\n\n"
+                    f"Pʟᴇᴀsᴇ ᴛʀʏ ᴀ ᴅɪғғᴇʀᴇɴᴛ ᴘʀᴏxʏ."
+                ), parse_mode='html')
+            return
+
+        # ✅ Multiple proxies: check all in parallel
+        status_msg = await event.reply(
+            premium_emoji(
+                f"🔄 Cʜᴇᴄᴋɪɴɢ {len(valid_proxies)} ᴘʀᴏxɪᴇs ɪɴ ᴘᴀʀᴀʟʟᴇʟ..."
+            ),
+            parse_mode='html'
+        )
+
+        # ✅ Run all proxy checks at the same time (parallel)
+        tasks = [test_proxy(proxy) for proxy in valid_proxies]
+        results = await asyncio.gather(*tasks)
+
+        alive_proxies = []
+        dead_proxies = []
+
+        for res in results:
+            if res['status'] == 'alive':
+                alive_proxies.append(res['proxy'])
+            else:
+                dead_proxies.append(res['proxy'])
+
+        if alive_proxies:
+            # ✅ Save the FIRST alive proxy as user's personal proxy
+            best_proxy = alive_proxies[0]
+            await set_user_proxy(user_id, best_proxy, status="alive")
+
+            alive_text = "\n".join([f"✅ <code>{p}</code>" for p in alive_proxies])
+            dead_text = "\n".join([f"❌ <code>{p}</code>" for p in dead_proxies]) if dead_proxies else "None"
+
+            await status_msg.edit(premium_emoji(
+                f"✅ Pʀᴏxʏ Cʜᴇᴄᴋ Cᴏᴍᴘʟᴇᴛᴇ!\n\n"
+                f"📊 Rᴇsᴜʟᴛs:\n"
+                f"   ┣ ✅ Aʟɪᴠᴇ: {len(alive_proxies)}\n"
+                f"   ┗ ❌ Dᴇᴀᴅ: {len(dead_proxies)}\n\n"
+                f"🔌 Yᴏᴜʀ Aᴄᴛɪᴠᴇ Pʀᴏxʏ:\n"
+                f"<code>{best_proxy}</code>\n\n"
+                f"Yᴏᴜ ᴄᴀɴ ɴᴏᴡ ᴜsᴇ /cc ✅"
+            ), parse_mode='html')
+        else:
+            # ✅ All proxies dead
+            dead_text = "\n".join([f"❌ <code>{p}</code>" for p in dead_proxies])
+            await status_msg.edit(premium_emoji(
+                f"❌ Aʟʟ {len(dead_proxies)} Pʀᴏxɪᴇs Aʀᴇ DEAD!\n\n"
+                f"{dead_text}\n\n"
+                f"Pʟᴇᴀsᴇ ᴛʀʏ ᴅɪғғᴇʀᴇɴᴛ ᴘʀᴏxɪᴇs."
+            ), parse_mode='html')
+
+            
+# ============ /cc COMMAND - MODIFIED ============
 @bot.on(events.NewMessage(pattern=r'/cc\s+'))
 async def single_cc_check(event):
     user_id = event.sender_id
@@ -1726,9 +1702,41 @@ async def single_cc_check(event):
         username = sender.username if sender.username else f"user_{user_id}"
     except:
         username = f"user_{user_id}"
+
+    # Step 1: Force Join Check
+    joined = await check_force_join(user_id)
+    if not joined:
+        await send_force_join_message(event)
+        return
+
     if not is_premium(user_id):
         await event.reply(premium_emoji("❌ Aᴄᴄᴇss Dᴇɴɪᴇᴅ\n\nOɴʟʏ ᴘʀᴇᴍɪᴜᴍ ᴜsᴇʀs ᴄᴀɴ ᴜsᴇ ᴛʜɪs ʙᴏᴛ."), parse_mode='html')
         return
+
+    # Step 2: Proxy Requirement Check (ONLY for /cc, NOT for admins)
+    if user_id not in ADMIN_ID and is_proxy_req_enabled():
+        user_proxy_data = get_user_proxy(user_id)
+        if user_proxy_data is None:
+            # No proxy saved
+            await event.reply(
+                "⚠️ 𝙋𝙧𝙤𝙭𝙮 𝙍𝙚𝙦𝙪𝙞𝙧𝙚𝙙!\n"
+                "𝙋𝙡𝙚𝙖𝙨𝙚 𝙖𝙙𝙙 𝙖 𝙥𝙧𝙤𝙭𝙮 𝙛𝙞𝙧𝙨𝙩 𝙪𝙨𝙞𝙣𝙜:\n"
+                "/addproxy ip:port:username:password\n"
+                "𝙊𝙧 𝙬𝙞𝙩𝙝𝙤𝙪𝙩 𝙖𝙪𝙩𝙝:\n"
+                "/addproxy ip:port"
+            )
+            return
+        if user_proxy_data.get('status') == 'dead':
+            # Proxy is dead
+            await event.reply(
+                "⚠️ Your Proxy Dead\n"
+                "𝙋𝙡𝙚𝙖𝙨𝙚 𝙖𝙙𝙙 𝙖 𝙥𝙧𝙤𝙭𝙮 𝙛𝙞𝙧𝙨𝙩 𝙪𝙨𝙞𝙣𝙜:\n"
+                "/addproxy ip:port:username:password\n"
+                "𝙊𝙧 𝙬𝙞𝙩𝙝𝙤𝙪𝙩 𝙖𝙪𝙩𝙝:\n"
+                "/addproxy ip:port"
+            )
+            return
+
     sites = load_sites()
     proxies = load_proxies()
     if not sites:
@@ -1737,6 +1745,7 @@ async def single_cc_check(event):
     if not proxies:
         await event.reply(premium_emoji("❌ Nᴏ ᴘʀᴏxɪᴇs ᴀᴠᴀɪʟᴀʙʟᴇ!\n\n⚠️ Pʟᴇᴀsᴇ ᴄᴏɴᴛᴀᴄᴛ ᴀᴅᴍɪɴ ᴛᴏ ᴀᴅᴅ ᴘʀᴏxɪᴇs."), parse_mode='html')
         return
+
     cc_input = event.message.text.split(' ', 1)[1].strip()
     cards = extract_cc(cc_input)
     if not cards:
@@ -1766,13 +1775,17 @@ async def single_cc_check(event):
 🥰 Cᴏᴜɴᴛʀʏ {country} {flag}
 
 💡 Mᴀᴅᴇ ʙʏ @kesav82"""
-        if 'Charged' in status_header or 'APPROVED' in status_header:
-            await send_hit_to_channel(result['card'], result['status'], result['message'], result.get('gateway', 'Unknown'), result.get('price', '-'))
+        # Send to hits channel if approved/charged
+        if result['status'] in ('Charged', 'Approved'):
+            await send_hit_to_channel(
+                result['card'], result['status'], result['message'],
+                result.get('gateway', 'Unknown'), result.get('price', '-')
+            )
         await status_msg.edit(premium_emoji(final_resp), parse_mode='html')
     except Exception as e:
         await status_msg.edit(premium_emoji(f"❌ Eʀʀᴏʀ: {e}"), parse_mode='html')
 
-# ============ /st COMMAND (NEW - Stripe Auth) ============
+# ============ /st COMMAND - MODIFIED (Force Join added) ============
 @bot.on(events.NewMessage(pattern=r'/st\s+'))
 async def single_st_check(event):
     user_id = event.sender_id
@@ -1781,9 +1794,18 @@ async def single_st_check(event):
         username = sender.username if sender.username else f"user_{user_id}"
     except:
         username = f"user_{user_id}"
+
+    # Step 1: Force Join Check
+    joined = await check_force_join(user_id)
+    if not joined:
+        await send_force_join_message(event)
+        return
+
     if not is_premium(user_id):
         await event.reply(premium_emoji("❌ Aᴄᴄᴇss Dᴇɴɪᴇᴅ\n\nOɴʟʏ ᴘʀᴇᴍɪᴜᴍ ᴜsᴇʀs ᴄᴀɴ ᴜsᴇ ᴛʜɪs ʙᴏᴛ."), parse_mode='html')
         return
+
+    # NO proxy requirement for /st
     proxies = load_proxies()
     if not proxies:
         await event.reply(premium_emoji("❌ Nᴏ ᴘʀᴏxɪᴇs ᴀᴠᴀɪʟᴀʙʟᴇ!\n\n⚠️ Pʟᴇᴀsᴇ ᴄᴏɴᴛᴀᴄᴛ ᴀᴅᴍɪɴ ᴛᴏ ᴀᴅᴅ ᴘʀᴏxɪᴇs."), parse_mode='html')
@@ -1816,6 +1838,7 @@ async def single_st_check(event):
 🥰 Cᴏᴜɴᴛʀʏ {country} {flag}
 
 💡 Mᴀᴅᴇ ʙʏ @kesav82"""
+        # Send to hits channel if approved/charged
         if result['status'] in ('Charged', 'Approved'):
             await send_hit_to_channel(
                 result['card'], result['status'], result['message'],
@@ -1839,7 +1862,7 @@ async def check_command(event):
         return
     await process_file_with_filters(event, user_id)
 
-# ============ /mst COMMAND (NEW - Stripe Auth Mass) ============
+# ============ /mst COMMAND (UNCHANGED) ============
 @bot.on(events.NewMessage(pattern='/mst'))
 async def mass_st_check(event):
     user_id = event.sender_id
@@ -1854,7 +1877,6 @@ async def mass_st_check(event):
     await process_st_file_with_filters(event, user_id)
 
 async def process_st_file_with_filters(event, user_id):
-    """Mirror of process_file_with_filters() for /mst."""
     if not event.reply_to_msg_id:
         await event.reply(premium_emoji("❌ Pʟᴇᴀsᴇ ʀᴇᴘʟʏ ᴛᴏ ᴀ .ᴛxᴛ ғɪʟᴇ."), parse_mode='html')
         return
@@ -1954,53 +1976,7 @@ async def st_cancel_filter_callback(event):
     await event.edit(premium_emoji("❌ Cᴀɴᴄᴇʟʟᴇᴅ."), parse_mode='html')
     await event.answer("✅ Cᴀɴᴄᴇʟʟᴇᴅ", alert=True)
 
-@bot.on(events.NewMessage(pattern='/addproxy'))
-async def add_proxy_command(event):
-    user_id = event.sender_id
-    if user_id not in ADMIN_ID:
-        return
-    try:
-        args = event.message.text.split('\n')
-        if len(args) < 2:
-            await event.reply(premium_emoji("❌ Usᴀɢᴇ: <code>/addproxy</code> ғᴏʟʟᴏᴡᴇᴅ ʙʏ ᴘʀᴏxɪᴇs, ᴏɴᴇ ᴘᴇʀ ʟɪɴᴇ."), parse_mode='html')
-            return
-        proxies_to_add = [line.strip() for line in args[1:] if line.strip()]
-        if not proxies_to_add:
-            await event.reply(premium_emoji("❌ Nᴏ ᴘʀᴏxɪᴇs ᴘʀᴏᴠɪᴅᴇᴅ."), parse_mode='html')
-            return
-        status_msg = await event.reply(premium_emoji(f"🔄 Cʜᴇᴄᴋɪɴɢ {len(proxies_to_add)} ᴘʀᴏxɪᴇs ʙᴇғᴏʀᴇ ᴀᴅᴅɪɴɢ..."), parse_mode='html')
-        current_proxies = load_proxies()
-        alive_proxies = []
-        dead_proxies = []
-        already_exists = []
-        for i, proxy in enumerate(proxies_to_add, 1):
-            if proxy in current_proxies:
-                already_exists.append(proxy)
-                continue
-            await status_msg.edit(premium_emoji(f"🔄 Cʜᴇᴄᴋɪɴɢ [{i}/{len(proxies_to_add)}]: <code>{proxy[:30]}...</code>"), parse_mode='html')
-            result = await test_proxy(proxy)
-            if result['status'] == 'alive':
-                alive_proxies.append(proxy)
-                await status_msg.edit(premium_emoji(f"✅ Aʟɪᴠᴇ: <code>{proxy[:30]}...</code>\n\n📊 Aʟɪᴠᴇ: {len(alive_proxies)} | Dᴇᴀᴅ: {len(dead_proxies)}"), parse_mode='html')
-            else:
-                dead_proxies.append(proxy)
-                await status_msg.edit(premium_emoji(f"❌ Dᴇᴀᴅ: <code>{proxy[:30]}...</code>\n\n📊 Aʟɪᴠᴇ: {len(alive_proxies)} | Dᴇᴀᴅ: {len(dead_proxies)}"), parse_mode='html')
-            await asyncio.sleep(2)
-        if alive_proxies:
-            async with aiofiles.open(PROXY_FILE, 'a') as f:
-                for proxy in alive_proxies:
-                    await f.write(f"{proxy}\n")
-        result_text = f"""✅ Pʀᴏxʏ Cʜᴇᴄᴋ & Aᴅᴅ Cᴏᴍᴘʟᴇᴛᴇ!
-
-📊 Rᴇsᴜʟᴛs:
-   ┣ ✅ Aʟɪᴠᴇ (Aᴅᴅᴇᴅ): {len(alive_proxies)}
-   ┣ ❌ Dᴇᴀᴅ (Iɢɴᴏʀᴇᴅ): {len(dead_proxies)}
-   ┣ ⚠️ Exɪsᴛɪɴɢ (Sᴋɪᴘᴘᴇᴅ): {len(already_exists)}
-   ┗ 📁 Tᴏᴛᴀʟ ɪɴ ᴘʀᴏxʏ.ᴛxᴛ: {len(load_proxies())}"""
-        await status_msg.edit(premium_emoji(result_text), parse_mode='html')
-    except Exception as e:
-        await event.reply(premium_emoji(f"❌ Eʀʀᴏʀ: {e}"), parse_mode='html')
-
+# ============ PROXY MANAGEMENT (Admin) ============
 @bot.on(events.NewMessage(pattern='/proxy'))
 async def proxy_command(event):
     user_id = event.sender_id
@@ -2024,11 +2000,36 @@ async def proxy_command(event):
                     alive_proxies.append(res['proxy'])
                 else:
                     dead_proxies.append(res['proxy'])
-            await status_msg.edit(premium_emoji(f"🔄 Cʜᴇᴄᴋɪɴɢ ᴘʀᴏxɪᴇs...\n\nCʜᴇᴄᴋᴇᴅ: {len(alive_proxies) + len(dead_proxies)}/{len(proxies)}\nAʟɪᴠᴇ: {len(alive_proxies)}\nDᴇᴀᴅ: {len(dead_proxies)}"), parse_mode='html')
+            await status_msg.edit(premium_emoji(
+                f"🔄 Cʜᴇᴄᴋɪɴɢ ᴘʀᴏxɪᴇs...\n\n"
+                f"Cʜᴇᴄᴋᴇᴅ: {len(alive_proxies) + len(dead_proxies)}/{len(proxies)}\n"
+                f"Aʟɪᴠᴇ: {len(alive_proxies)}\n"
+                f"Dᴇᴀᴅ: {len(dead_proxies)}"
+            ), parse_mode='html')
+
+        # Update global proxy.txt - keep only alive
         async with aiofiles.open(PROXY_FILE, 'w') as f:
             for proxy in alive_proxies:
                 await f.write(f"{proxy}\n")
-        await status_msg.edit(premium_emoji(f"✅ Pʀᴏxʏ Cʜᴇᴄᴋ Cᴏᴍᴘʟᴇᴛᴇ!\n\nTᴏᴛᴀʟ: {len(proxies)}\nAʟɪᴠᴇ: {len(alive_proxies)}\nRᴇᴍᴏᴠᴇᴅ: {len(dead_proxies)}"), parse_mode='html')
+
+        # Mark dead user proxies in user_proxies.json
+        user_proxies_data = load_user_proxies()
+        for uid, pdata in user_proxies_data.items():
+            if isinstance(pdata, dict):
+                user_proxy_str = pdata.get('proxy', '')
+            else:
+                user_proxy_str = str(pdata)
+            if user_proxy_str in dead_proxies:
+                user_proxies_data[uid]['status'] = 'dead'
+        await save_user_proxies(user_proxies_data)
+
+        await status_msg.edit(premium_emoji(
+            f"✅ Pʀᴏxʏ Cʜᴇᴄᴋ Cᴏᴍᴘʟᴇᴛᴇ!\n\n"
+            f"Tᴏᴛᴀʟ: {len(proxies)}\n"
+            f"Aʟɪᴠᴇ: {len(alive_proxies)}\n"
+            f"Rᴇᴍᴏᴠᴇᴅ: {len(dead_proxies)}\n"
+            f"⚠️ Usᴇʀ ᴅᴇᴀᴅ ᴘʀᴏxɪᴇs ᴍᴀʀᴋᴇᴅ!"
+        ), parse_mode='html')
     except Exception as e:
         await status_msg.edit(premium_emoji(f"❌ Eʀʀᴏʀ: {e}"), parse_mode='html')
 
@@ -2070,7 +2071,12 @@ async def proxytxt_command(event):
                 else:
                     dead_proxies.append(res["proxy"])
             await status_msg.edit(
-                premium_emoji(f"🔄 Cʜᴇᴄᴋɪɴɢ Pʀᴏxɪᴇs...\n\nChecked: {len(alive_proxies) + len(dead_proxies)}/{len(proxies_to_check)}\nAʟɪᴠᴇ: {len(alive_proxies)}\nDᴇᴀᴅ: {len(dead_proxies)}"),
+                premium_emoji(
+                    f"🔄 Cʜᴇᴄᴋɪɴɢ Pʀᴏxɪᴇs...\n\n"
+                    f"Checked: {len(alive_proxies) + len(dead_proxies)}/{len(proxies_to_check)}\n"
+                    f"Aʟɪᴠᴇ: {len(alive_proxies)}\n"
+                    f"Dᴇᴀᴅ: {len(dead_proxies)}"
+                ),
                 parse_mode="html"
             )
         async with aiofiles.open(PROXY_FILE, "a") as f:
@@ -2187,6 +2193,7 @@ async def clear_all_proxies(event):
         await f.write("")
     await event.reply(premium_emoji(f"✅ Cʟᴇᴀʀᴇᴅ ᴀʟʟ {count} ᴘʀᴏxɪᴇs!\n\nᴘʀᴏxʏ.ᴛxᴛ ɪs ɴᴏᴡ ᴇᴍᴘᴛʏ."), parse_mode='html')
 
+# ============ MODIFIED: /getproxy - Plain lines only ============
 @bot.on(events.NewMessage(pattern='/getproxy'))
 async def get_all_proxies(event):
     user_id = event.sender_id
@@ -2197,122 +2204,68 @@ async def get_all_proxies(event):
         await event.reply(premium_emoji("❌ Nᴏ ᴘʀᴏxɪᴇs ɪɴ ᴘʀᴏxʏ.ᴛxᴛ"), parse_mode='html')
         return
     if len(current_proxies) <= 50:
-        proxy_list = "\n".join([f"{i+1}. <code>{p}</code>" for i, p in enumerate(current_proxies)])
+        proxy_list = "\n".join([f"<code>{p}</code>" for p in current_proxies])
         await event.reply(premium_emoji(f"📋 Aʟʟ Pʀᴏxɪᴇs ({len(current_proxies)}):\n\n{proxy_list}"), parse_mode='html')
     else:
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         filename = f"proxies_{user_id}_{timestamp}.txt"
         async with aiofiles.open(filename, 'w') as f:
-            for i, proxy in enumerate(current_proxies):
-                await f.write(f"{i+1}. {proxy}\n")
+            for proxy in current_proxies:
+                # Plain lines - no numbering
+                await f.write(f"{proxy}\n")
         await event.reply(premium_emoji(f"📋 Aʟʟ Pʀᴏxɪᴇs ({len(current_proxies)}):\n\nFɪʟᴇ ᴀᴛᴛᴀᴄʜᴇᴅ ʙᴇʟᴏᴡ."), file=filename, parse_mode='html')
         try:
             os.remove(filename)
         except:
             pass
 
-
-#gk 
+# ============ MODIFIED: /getsites - Plain lines only ============
 @bot.on(events.NewMessage(pattern='/getsites'))
 async def get_all_sites(event):
     user_id = event.sender_id
-
-    # ✅ Admin only
     if user_id not in ADMIN_ID:
         return
-
     current_sites = load_sites()
-
     if not current_sites:
-        await event.reply(
-            premium_emoji("❌ Nᴏ sɪᴛᴇs ɪɴ sɪᴛᴇs.ᴛxᴛ"),
-            parse_mode='html'
-        )
+        await event.reply(premium_emoji("❌ Nᴏ sɪᴛᴇs ɪɴ sɪᴛᴇs.ᴛxᴛ"), parse_mode='html')
         return
-
-    # ✅ If sites are small, show in message
     if len(current_sites) <= 50:
-        site_list = "\n".join(
-            [f"{i+1}. <code>{s}</code>" for i, s in enumerate(current_sites)]
-        )
-
-        await event.reply(
-            premium_emoji(
-                f"🌐 Aʟʟ Sɪᴛᴇs ({len(current_sites)}):\n\n{site_list}"
-            ),
-            parse_mode='html'
-        )
-
-    # ✅ If many sites, send as file
+        site_list = "\n".join([f"<code>{s}</code>" for s in current_sites])
+        await event.reply(premium_emoji(f"🌐 Aʟʟ Sɪᴛᴇs ({len(current_sites)}):\n\n{site_list}"), parse_mode='html')
     else:
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         filename = f"sites_{user_id}_{timestamp}.txt"
-
         async with aiofiles.open(filename, 'w') as f:
-            for i, site in enumerate(current_sites):
-                await f.write(f"{i+1}. {site}\n")
-
-        await event.reply(
-            premium_emoji(
-                f"🌐 Aʟʟ Sɪᴛᴇs ({len(current_sites)}):\n\nFɪʟᴇ ᴀᴛᴛᴀᴄʜᴇᴅ ʙᴇʟᴏᴡ."
-            ),
-            file=filename,
-            parse_mode='html'
-        )
-
+            for site in current_sites:
+                # Plain lines - no numbering
+                await f.write(f"{site}\n")
+        await event.reply(premium_emoji(f"🌐 Aʟʟ Sɪᴛᴇs ({len(current_sites)}):\n\nFɪʟᴇ ᴀᴛᴛᴀᴄʜᴇᴅ ʙᴇʟᴏᴡ."), file=filename, parse_mode='html')
         try:
             os.remove(filename)
         except:
             pass
 
-#gk
+# ============ MODIFIED: /getusers - Plain lines only ============
 @bot.on(events.NewMessage(pattern='/getusers'))
 async def get_all_users(event):
     user_id = event.sender_id
-
-    # ✅ Admin only
     if user_id not in ADMIN_ID:
         return
-
     users = load_users()
-
     if not users:
-        await event.reply(
-            premium_emoji("❌ Nᴏ ᴜsᴇʀs ɪɴ users.txt"),
-            parse_mode='html'
-        )
+        await event.reply(premium_emoji("❌ Nᴏ ᴜsᴇʀs ɪɴ users.txt"), parse_mode='html')
         return
-
-    # ✅ If users small → show in message
     if len(users) <= 50:
-        user_list = "\n".join(
-            [f"{i+1}. <code>{u}</code>" for i, u in enumerate(users)]
-        )
-
-        await event.reply(
-            premium_emoji(
-                f"👥 Aʟʟ Usᴇʀs ({len(users)}):\n\n{user_list}"
-            ),
-            parse_mode='html'
-        )
-
-    # ✅ If many users → send as file
+        user_list = "\n".join([f"<code>{u}</code>" for u in users])
+        await event.reply(premium_emoji(f"👥 Aʟʟ Usᴇʀs ({len(users)}):\n\n{user_list}"), parse_mode='html')
     else:
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         filename = f"users_{user_id}_{timestamp}.txt"
-
         async with aiofiles.open(filename, 'w') as f:
-            for i, u in enumerate(users):
-                await f.write(f"{i+1}. {u}\n")
-
-        await event.reply(
-            premium_emoji(
-                f"👥 Aʟʟ Usᴇʀs ({len(users)}):\n\nFɪʟᴇ ᴀᴛᴛᴀᴄʜᴇᴅ ʙᴇʟᴏᴡ."
-            ),
-            file=filename,
-            parse_mode='html'
-        )
-
+            for u in users:
+                # Plain lines - no numbering
+                await f.write(f"{u}\n")
+        await event.reply(premium_emoji(f"👥 Aʟʟ Usᴇʀs ({len(users)}):\n\nFɪʟᴇ ᴀᴛᴛᴀᴄʜᴇᴅ ʙᴇʟᴏᴡ."), file=filename, parse_mode='html')
         try:
             os.remove(filename)
         except:
@@ -2350,12 +2303,22 @@ async def site_command(event):
                     sites_with_price.append({'url': res['site'], 'price': res.get('price', 0.0)})
                 else:
                     dead_sites.append(res['site'])
-            await status_msg.edit(premium_emoji(f"🔄 Cʜᴇᴄᴋɪɴɢ sɪᴛᴇs...\n\nCʜᴇᴄᴋᴇᴅ: {len(alive_sites) + len(dead_sites)}/{len(sites)}\nAʟɪᴠᴇ: {len(alive_sites)}\nDᴇᴀᴅ: {len(dead_sites)}"), parse_mode='html')
+            await status_msg.edit(premium_emoji(
+                f"🔄 Cʜᴇᴄᴋɪɴɢ sɪᴛᴇs...\n\n"
+                f"Cʜᴇᴄᴋᴇᴅ: {len(alive_sites) + len(dead_sites)}/{len(sites)}\n"
+                f"Aʟɪᴠᴇ: {len(alive_sites)}\n"
+                f"Dᴇᴀᴅ: {len(dead_sites)}"
+            ), parse_mode='html')
         async with aiofiles.open(SITES_FILE, 'w') as f:
             for site in alive_sites:
                 await f.write(f"{site}\n")
         await save_sites_with_price(sites_with_price)
-        await status_msg.edit(premium_emoji(f"✅ Sɪᴛᴇ ᴄʜᴇᴄᴋ ᴄᴏᴍᴘʟᴇᴛᴇ!\n\nTᴏᴛᴀʟ: {len(sites)}\nAʟɪᴠᴇ: {len(alive_sites)}\nRᴇᴍᴏᴠᴇᴅ: {len(dead_sites)}"), parse_mode='html')
+        await status_msg.edit(premium_emoji(
+            f"✅ Sɪᴛᴇ ᴄʜᴇᴄᴋ ᴄᴏᴍᴘʟᴇᴛᴇ!\n\n"
+            f"Tᴏᴛᴀʟ: {len(sites)}\n"
+            f"Aʟɪᴠᴇ: {len(alive_sites)}\n"
+            f"Rᴇᴍᴏᴠᴇᴅ: {len(dead_sites)}"
+        ), parse_mode='html')
     except Exception as e:
         await status_msg.edit(premium_emoji(f"❌ Eʀʀᴏʀ: {e}"), parse_mode='html')
 
@@ -2422,7 +2385,12 @@ async def add_sites_command(event):
                     sites_with_price.append({'url': res['site'], 'price': res.get('price', 0.0)})
                 else:
                     dead_sites.append(res['site'])
-            await status_msg.edit(premium_emoji(f"🔄 Cʜᴇᴄᴋɪɴɢ sɪᴛᴇs...\n\nCʜᴇᴄᴋᴇᴅ: {len(alive_sites) + len(dead_sites)}/{len(sites)}\n✅ Aʟɪᴠᴇ: {len(alive_sites)}\n❌ Dᴇᴀᴅ: {len(dead_sites)}"), parse_mode='html')
+            await status_msg.edit(premium_emoji(
+                f"🔄 Cʜᴇᴄᴋɪɴɢ sɪᴛᴇs...\n\n"
+                f"Cʜᴇᴄᴋᴇᴅ: {len(alive_sites) + len(dead_sites)}/{len(sites)}\n"
+                f"✅ Aʟɪᴠᴇ: {len(alive_sites)}\n"
+                f"❌ Dᴇᴀᴅ: {len(dead_sites)}"
+            ), parse_mode='html')
         async with aiofiles.open(SITES_FILE, 'w') as f:
             for site in alive_sites:
                 await f.write(f"{site}\n")
@@ -2576,6 +2544,7 @@ async def redeem_key(event):
     except Exception as e:
         await event.reply(premium_emoji(f"❌ Eʀʀᴏʀ: {e}"), parse_mode='html')
 
+# ============ MODIFIED: /listpremium - Plain lines only ============
 @bot.on(events.NewMessage(pattern='/listpremium'))
 async def list_premium_command(event):
     user_id = event.sender_id
@@ -2585,8 +2554,25 @@ async def list_premium_command(event):
     if not premium_users:
         await event.reply(premium_emoji("📭 Nᴏ ᴘʀᴇᴍɪᴜᴍ ᴜsᴇʀs ғᴏᴜɴᴅ."), parse_mode='html')
         return
-    premium_list = "\n".join([f"• <code>{uid}</code>" for uid in premium_users])
-    await event.reply(premium_emoji(f"👑 <b>Pʀᴇᴍɪᴜᴍ Usᴇʀs ({len(premium_users)})</b>\n\n{premium_list}"), parse_mode='html')
+    if len(premium_users) <= 50:
+        premium_list = "\n".join([f"• <code>{uid}</code>" for uid in premium_users])
+        await event.reply(premium_emoji(f"👑 <b>Pʀᴇᴍɪᴜᴍ Usᴇʀs ({len(premium_users)})</b>\n\n{premium_list}"), parse_mode='html')
+    else:
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        filename = f"premium_users_{user_id}_{timestamp}.txt"
+        async with aiofiles.open(filename, 'w') as f:
+            for uid in premium_users:
+                # Plain lines - no numbering
+                await f.write(f"{uid}\n")
+        await event.reply(
+            premium_emoji(f"👑 <b>Pʀᴇᴍɪᴜᴍ Usᴇʀs ({len(premium_users)})</b>\n\nFɪʟᴇ ᴀᴛᴛᴀᴄʜᴇᴅ ʙᴇʟᴏᴡ."),
+            file=filename,
+            parse_mode='html'
+        )
+        try:
+            os.remove(filename)
+        except:
+            pass
 
 @bot.on(events.NewMessage(pattern='/stats'))
 async def stats_command(event):
@@ -2596,7 +2582,8 @@ async def stats_command(event):
     premium_users = load_premium_users()
     sites = load_sites()
     proxies = load_proxies()
-    users = load_users()  # ✅ NEW
+    users = load_users()
+    proxy_req_status = "✅ ON" if is_proxy_req_enabled() else "❌ OFF"
     stats_text = f"""📊 <b>Bᴏᴛ Sᴛᴀᴛɪsᴛɪᴄs</b>
 
 👑 <b>Aᴅᴍɪɴs:</b> {len(ADMIN_ID)}
@@ -2604,6 +2591,7 @@ async def stats_command(event):
 💎 <b>Pʀᴇᴍɪᴜᴍ Usᴇʀs:</b> {len(premium_users)}
 🌐 <b>Sɪᴛᴇs:</b> {len(sites)}
 🔌 <b>Pʀᴏxɪᴇs:</b> {len(proxies)}
+🔐 <b>Pʀᴏxʏ Rᴇǫ:</b> {proxy_req_status}
 
 🤖 <b>Bᴏᴛ Sᴛᴀᴛᴜs:</b> Rᴜɴɴɪɴɢ ✅"""
     await event.reply(premium_emoji(stats_text), parse_mode='html')
@@ -2648,7 +2636,7 @@ async def set_filter_command(event):
     try:
         parts = event.raw_text.split(maxsplit=3)
         if len(parts) < 4:
-            await event.reply(premium_emoji("📝 Usᴀɢᴇ: <code>/setfilter ɢᴀᴛᴇᴡᴀʏ ᴍɪɴ-ᴍᴀx \"Fɪʟᴛᴇʀ Nᴀᴍᴇ\"</code>\n\nExᴀᴍᴘʟᴇ:\n<code>/setfilter shopify_global 0-10 💰 Lᴇss ᴛʜᴀɴ $10</code>"), parse_mode='html')
+            await event.reply(premium_emoji("📝 Usᴀɢᴇ: <code>/setfilter ɢᴀᴛᴇᴡᴀʏ ᴍɪɴ-ᴍᴀx \"Fɪʟᴛᴇʀ Nᴀᴍᴇ\"</code>"), parse_mode='html')
             return
         gateway = parts[1]
         range_str = parts[2]
@@ -2691,7 +2679,7 @@ async def remove_filter_command(event):
     try:
         parts = event.raw_text.split()
         if len(parts) != 3:
-            await event.reply(premium_emoji("📝 Usᴀɢᴇ: <code>/removefilter ɢᴀᴛᴇᴡᴀʏ ɴᴜᴍʙᴇʀ</code>\n\nExᴀᴍᴘʟᴇ:\n<code>/removefilter shopify_global 2</code>"), parse_mode='html')
+            await event.reply(premium_emoji("📝 Usᴀɢᴇ: <code>/removefilter ɢᴀᴛᴇᴡᴀʏ ɴᴜᴍʙᴇʀ</code>"), parse_mode='html')
             return
         gateway = parts[1].lower()
         filter_num = int(parts[2]) - 1
@@ -2709,6 +2697,297 @@ async def remove_filter_command(event):
         await event.reply(premium_emoji("❌ Iɴᴠᴀʟɪᴅ ғɪʟᴛᴇʀ ɴᴜᴍʙᴇʀ!"), parse_mode='html')
     except Exception as e:
         await event.reply(premium_emoji(f"❌ Eʀʀᴏʀ: {e}"), parse_mode='html')
+
+@bot.on(events.CallbackQuery(data=b"show_cmds"))
+async def show_commands_callback(event):
+    commands_text = """📋 Usᴇʀ Cᴏᴍᴍᴀɴᴅs
+
+🛒 Sʜᴏᴘɪғʏ
+├─ <code>/cc ᴄᴄ|ᴍᴍ|ʏʏ|ᴄᴠᴠ</code> → Cʜᴇᴄᴋ sɪɴɢʟᴇ ᴄᴀʀᴅ
+└─ <code>/chk</code> → Mᴀss ᴄʜᴇᴄᴋ ғʀᴏᴍ .ᴛxᴛ ғɪʟᴇ
+
+🔐 Sᴛʀɪᴘᴇ Aᴜᴛʜ
+├─ <code>/st ᴄᴄ|ᴍᴍ|ʏʏ|ᴄᴠᴠ</code> → Cʜᴇᴄᴋ sɪɴɢʟᴇ ᴄᴀʀᴅ
+└─ <code>/mst</code> → Mᴀss ᴄʜᴇᴄᴋ ғʀᴏᴍ .ᴛxᴛ ғɪʟᴇ
+
+🔑 Kᴇʏ Sʏsᴛᴇᴍ
+└─ <code>/redeem Kᴇʏ</code> → Rᴇᴅᴇᴇᴍ ᴀ ᴘʀᴇᴍɪᴜᴍ ᴋᴇʏ"""
+    buttons = [[Button.inline(" Bᴀᴄᴋ", b"main_menu", style="danger", icon=5445365692004071819)]]
+    await event.edit(premium_emoji(commands_text), buttons=buttons, parse_mode='html')
+
+@bot.on(events.CallbackQuery(data=b"show_gates"))
+async def show_gates_callback(event):
+    commands_text = """📋 Gates
+
+🛒 𝗧𝗼𝘁𝗮𝗹 𝗚𝗮𝘁𝗲𝘀: 2
+├─ 𝗖𝗵𝗮𝗿𝗴𝗲
+└─ Auth
+━━━━━━━━━━━━━━
+└─👆🏻 Select Gates"""
+    buttons = [
+        [Button.inline("➤ Charge", b"Charge1", style="primary", icon=5445408306669582934),
+         Button.inline("➤ Auth", b"Auth1", style="primary", icon=5445350109862720603)],
+        [Button.inline("Bᴀᴄᴋ", b"main_menu", style="danger", icon=5445365692004071819)]
+    ]
+    await event.edit(premium_emoji(commands_text), buttons=buttons, parse_mode='html')
+
+@bot.on(events.CallbackQuery(data=b"admin_panel"))
+async def admin_panel_callback(event):
+    user_id = event.sender_id
+    if user_id not in ADMIN_ID:
+        await event.answer("❌ Aᴄᴄᴇss Dᴇɴɪᴇᴅ. Aᴅᴍɪɴ ᴏɴʟʏ.", alert=True)
+        return
+    admin_text = """👑 <b>Aᴅᴍɪɴ Pᴀɴᴇʟ</b>
+
+📋 <b>Pʀᴇᴍɪᴜᴍ Mᴀɴᴀɢᴇᴍᴇɴᴛ</b>
+├─ <code>/addpremium ᴜsᴇʀ_ɪᴅ</code>
+├─ <code>/removepremium ᴜsᴇʀ_ɪᴅ</code>
+└─ <code>/genkeys ᴀᴍᴏᴜɴᴛ ʜᴏᴜʀs ᴜsᴇʀ_ʟɪᴍɪᴛ</code>
+
+🌐 <b>Sɪᴛᴇs Mᴀɴᴀɢᴇᴍᴇɴᴛ</b>
+├─ <code>/addsites</code>
+├─ <code>/site</code>
+├─ <code>/rm ᴜʀʟ</code>
+├─ <code>/setfilter shopify_global ᴍɪɴ-ᴍᴀx \"Nᴀᴍᴇ\"</code>
+├─ <code>/listfilters</code>
+└─ <code>/removefilter ɢᴀᴛᴇᴡᴀʏ ɴᴜᴍʙᴇʀ</code>
+
+🔌 <b>Pʀᴏxʏ Mᴀɴᴀɢᴇᴍᴇɴᴛ</b>
+├─ <code>/proxy</code>
+├─ <code>/addproxy</code>
+├─ <code>/txtproxy</code>
+├─ <code>/chkproxy ᴘʀᴏxʏ</code>
+├─ <code>/rmproxy ᴘʀᴏxʏ</code>
+├─ <code>/rmproxyindex 1,2,3</code>
+└─ <code>/clearproxy</code>
+
+🔐 <b>Pʀᴏxʏ Rᴇǫᴜɪʀᴇᴍᴇɴᴛ</b>
+├─ <code>/onproxyreq</code> → Eɴᴀʙʟᴇ
+└─ <code>/offproxyreq</code> → Dɪsᴀʙʟᴇ
+
+📊 <b>Bᴏᴛ Sᴛᴀᴛɪsᴛɪᴄs</b>
+└─ <code>/stats</code>
+
+📢 <b>Broadcast</b>
+└─ <code>/broadcast</code>
+
+📋 <b>All</b>
+├─ <code>/getusers</code>
+├─ <code>/getproxy</code>
+├─ <code>/getsites</code>
+└─ <code>/listpremium</code>
+
+🔧 <b>Hɪᴛs Mᴀɴᴀɢᴇᴍᴇɴᴛ</b>
+├─ <code>/rahts ᴄʜᴀɴɴᴇʟ_ɪᴅ</code>
+├─ <code>/onhtt</code>
+└─ <code>/tux</code>"""
+    buttons = [[Button.inline(" Bᴀᴄᴋ", b"main_menu", style="danger", icon=5445365692004071819)]]
+    await event.edit(premium_emoji(admin_text), buttons=buttons, parse_mode='html')
+
+@bot.on(events.CallbackQuery(data=b"main_menu"))
+async def main_menu_callback(event):
+    user_id = event.sender_id
+    try:
+        sender = await event.get_sender()
+        username = sender.username if sender.username else "User"
+    except:
+        username = "User"
+    sites_data = await load_sites_with_price()
+    total_sites = len(sites_data)
+    filters = await load_price_filters()
+    gateway_filters = filters.get('shopify_global', DEFAULT_FILTERS)
+    welcome_text = f"""━━━━━━━━━━━━━━
+☆ 𝗪𝗲𝗹𝗰𝗼𝗺𝗲 𝘁𝗼 Shopi X 𝗕𝗼𝘁 
+
+✧ 𝗘𝘃𝗲𝗿𝘆𝘁𝗵𝗶𝗻𝗴 𝘆𝗼𝘂 𝗻𝗲𝗲𝗱 𝗶𝗻 𝗼𝗻𝗲 𝗽𝗹𝗮𝗰𝗲
+✯ 𝗛𝗶𝗴𝗵-𝘀𝗽𝗲𝗲𝗱 Shopify 𝗴𝗮𝘁𝗲𝘄𝗮𝘆 𝗰𝗵𝗲𝗰𝗸𝗲𝗿
+⍟   New Tools included 
+━━━━━━━━━━━━━━
+ Vᴇʀsɪᴏɴ -»2.0 🚀
+━━━━━━━━━━━━━━"""
+    buttons = get_main_menu_keyboard(user_id)
+    await event.edit(premium_emoji(welcome_text), buttons=buttons, parse_mode='html')
+
+@bot.on(events.CallbackQuery(data=b"tools_menu"))
+async def tools_menu_callback(event):
+    tools_text = """🛠️ <b>Tᴏᴏʟs Mᴇɴᴜ • Pᴀɢᴇ 1/3</b>
+
+📂 <b>Fɪʟᴇ Mᴀɴᴀɢᴇᴍᴇɴᴛ</b>
+├─ <code>/split</code> → Sᴘʟɪᴛ ᴄᴀʀᴅs ɪɴᴛᴏ ᴘᴀʀᴛs
+├─ <code>/merge</code> → Mᴇʀɢᴇ ᴍᴜʟᴛɪᴘʟᴇ ғɪʟᴇs
+├─ <code>/collect</code> → Cᴏʟʟᴇᴄᴛ ᴄᴀʀᴅs ғʀᴏᴍ ᴍᴇssᴀɢᴇs
+└─ <code>/clean</code> → Cʟᴇᴀɴ ᴄᴀʀᴅs (ʀᴇᴍᴏᴠᴇ ᴇxᴘɪʀᴇᴅ)"""
+    buttons = [
+        [Button.inline("Pᴀɢᴇ 2", b"tools_menu_page2", style="primary", icon=5445408306669582934)],
+        [Button.inline("Bᴀᴄᴋ", b"main_menu", style="danger", icon=5445365692004071819)]
+    ]
+    await event.edit(premium_emoji(tools_text), buttons=buttons, parse_mode='html')
+
+@bot.on(events.CallbackQuery(data=b"Charge1"))
+async def charge1_callback(event):
+    tools_text = """🛠️ <b>Charge</b>
+
+1. <b>𝘼𝙪𝙩𝙤 𝙎𝙝𝙤𝙥𝙞𝙛𝙮</b>
+├─ <code>/cc</code>  → Cʜᴇᴄᴋ sɪɴɢʟᴇ ᴄᴀʀᴅ
+                        (ᴄᴄ|ᴍᴍ|ʏʏ|ᴄᴠᴠ)
+├─ <code>/chk</code> → Mᴀss ᴄʜᴇᴄᴋ ғʀᴏᴍ .ᴛxᴛ ғɪʟᴇ
+                        (ʀᴇᴘʟʏ ᴛᴏ ғɪʟᴇs)"""
+    buttons = [[Button.inline("Bᴀᴄᴋ", b"show_gates", style="danger", icon=5445365692004071819)]]
+    await event.edit(premium_emoji(tools_text), buttons=buttons, parse_mode='html')
+
+@bot.on(events.CallbackQuery(data=b"Auth1"))
+async def auth1_callback(event):
+    tools_text = """🛠️ <b>Stripe Auth</b>
+
+1. <b>Stripe Auth</b>
+├─ <code>/st</code>  → Cʜᴇᴄᴋ sɪɴɢʟᴇ ᴄᴀʀᴅ
+                        (ᴄᴄ|ᴍᴍ|ʏʏ|ᴄᴠᴠ)
+├─ <code>/mst</code> → Mᴀss ᴄʜᴇᴄᴋ ғʀᴏᴍ .ᴛxᴛ ғɪʟᴇ
+                        (ʀᴇᴘʟʏ ᴛᴏ ғɪʟᴇs)"""
+    buttons = [[Button.inline("Bᴀᴄᴋ", b"show_gates", style="danger", icon=5445365692004071819)]]
+    await event.edit(premium_emoji(tools_text), buttons=buttons, parse_mode='html')
+
+@bot.on(events.CallbackQuery(data=b"show_plan"))
+async def show_plan_callback(event):
+    user = await event.get_sender()
+    user_id = user.id
+    username = user.username if user.username else "No Username"
+    if is_premium(user_id):
+        plan = "✧ Key User"
+    else:
+        plan = "Free"
+    # Show proxy status for user
+    user_proxy_data = get_user_proxy(user_id)
+    if user_proxy_data:
+        proxy_status = f"✅ Set ({user_proxy_data.get('status', 'alive').upper()})"
+    else:
+        proxy_status = "❌ Not Set"
+    text = (
+        "<b>💎 MY PLAN</b>\n"
+        "━━━━━━━━━━━━━━\n"
+        "<blockquote>\n"
+        f"👤 <b>Username:</b> @{username}\n"
+        f"🆔 <b>User ID:</b> <code>{user_id}</code>\n"
+        f"💎 <b>Current Plan:</b> {plan}\n"
+        f"🎟 <b>Redeem Status:</b> <code>{'Active' if plan != 'Free' else 'Not Redeemed'}</code>\n"
+        f"🔌 <b>My Proxy:</b> {proxy_status}\n"
+        f"⚡ <b>Status:</b> <code>ONLINE</code>\n"
+        f"🚀 <b>Version:</b> 2.0\n"
+        "</blockquote>\n"
+        "━━━━━━━━━━━━━━"
+    )
+    buttons = [[Button.inline(" Bᴀᴄᴋ", b"main_menu", style="danger", icon=5445365692004071819)]]
+    await event.edit(premium_emoji(text), buttons=buttons, parse_mode='html')
+
+@bot.on(events.CallbackQuery(data=b"show_help"))
+async def show_help_callback(event):
+    text = (
+        "<b>⚙ HELP</b>\n"
+        "━━━━━━━━━━━━━━\n"
+        "<blockquote>\n"
+        "⚠ <b>Common Errors</b>\n"
+        "• Invalid card format\n"
+        "• Site not supported\n"
+        "• Registration Failed\n"
+        "• Premium access required\n"
+        "• Site timeout\n"
+        "• Dead proxy\n"
+        "</blockquote>"
+        "━━━━━━━━━━━━━━\n"
+        "🔑 Kᴇʏ Sʏsᴛᴇᴍ\n"
+        "└─ <code>/redeem Kᴇʏ</code> → Rᴇᴅᴇᴇᴍ ᴀ ᴘʀᴇᴍɪᴜᴍ ᴋᴇʏ\n\n"
+        "🔌 Pʀᴏxʏ Sʏsᴛᴇᴍ\n"
+        "└─ <code>/addproxy ip:port:user:pass</code> → Aᴅᴅ ʏᴏᴜʀ ᴘʀᴏxʏ"
+    )
+    buttons = [[Button.inline(" Bᴀᴄᴋ", b"main_menu", style="danger", icon=5445365692004071819)]]
+    await event.edit(premium_emoji(text), buttons=buttons, parse_mode='html')
+
+@bot.on(events.CallbackQuery(data=b"tools_menu_page2"))
+async def tools_menu_page2_callback(event):
+    tools_text = """🛠️ <b>Tᴏᴏʟs Mᴇɴᴜ • Pᴀɢᴇ 2/3</b>
+
+🔍 <b>Lᴏᴏᴋᴜᴘ</b>
+├─ <code>/bin</code> → BIN ɪɴғᴏʀᴍᴀᴛɪᴏɴ
+├─ <code>/sk</code> → Sᴛʀɪᴘᴇ Kᴇʏ Cʜᴇᴄᴋ
+⚡ <b>Gᴇɴᴇʀᴀᴛᴏʀ</b>
+└─ <code>/gen</code> → Gᴇɴᴇʀᴀᴛᴇ ᴄᴀʀᴅs"""
+    buttons = [
+        [Button.inline("Pᴀɢᴇ 1", b"tools_menu", style="primary", icon=5445408306669582934),
+         Button.inline("Pᴀɢᴇ 3", b"tools_menu_page3", style="primary", icon=5445350109862720603)]
+    ]
+    await event.edit(premium_emoji(tools_text), buttons=buttons, parse_mode='html')
+
+@bot.on(events.CallbackQuery(data=b"tools_menu_page3"))
+async def tools_menu_page3_callback(event):
+    tools_text = """🛠️ <b>Tᴏᴏʟs Mᴇɴᴜ • Pᴀɢᴇ 3/3</b>
+
+🌐 <b>IP & Dᴀᴛᴀ Tᴏᴏʟs</b>
+├─ <code>/ip</code> → IP Lᴏᴏᴋᴜᴘ
+├─ <code>/fake</code> → Gᴇɴᴇʀᴀᴛᴇ Fᴀᴋᴇ Dᴀᴛᴀ
+├─ <code>/scg</code> → Sᴄᴀɴ sɪᴛᴇ ғᴏʀ ɢᴀᴛᴇᴡᴀʏs
+└─ <code>/iban</code> → IBAN Vᴀʟɪᴅᴀᴛᴏʀ"""
+    buttons = [
+        [Button.inline("Pᴀɢᴇ 2", b"tools_menu_page2", style="primary", icon=5445408306669582934)],
+        [Button.inline("Bᴀᴄᴋ", b"main_menu", style="danger", icon=5445365692004071819)]
+    ]
+    await event.edit(premium_emoji(tools_text), buttons=buttons, parse_mode='html')
+
+@bot.on(events.CallbackQuery(pattern=rb"price_fltr:(\d+):(\d+)"))
+async def price_filter_callback(event):
+    match = event.pattern_match
+    filter_index = int(match.group(1).decode())
+    user_id = int(match.group(2).decode())
+    if event.sender_id != user_id:
+        await event.answer("❌ Nᴏᴛ ʏᴏᴜʀ ғɪʟᴇ!", alert=True)
+        return
+    if user_id not in TEMP_FILE_DATA:
+        await event.edit(premium_emoji("❌ Fɪʟᴇ ɴᴏᴛ ғᴏᴜɴᴅ! Pʟᴇᴀsᴇ ᴜᴘʟᴏᴀᴅ ᴀɢᴀɪɴ."), parse_mode='html')
+        return
+    filters = await load_price_filters()
+    gateway_filters = filters.get('shopify_global', DEFAULT_FILTERS)
+    if filter_index >= len(gateway_filters):
+        await event.answer("❌ Iɴᴠᴀʟɪᴅ ғɪʟᴛᴇʀ!", alert=True)
+        return
+    selected_filter = gateway_filters[filter_index]
+    file_data = TEMP_FILE_DATA.pop(user_id)
+    cards = file_data['cards']
+    file_path = file_data['file_path']
+    if os.path.exists(file_path):
+        try:
+            os.remove(file_path)
+        except:
+            pass
+    sites_data = await load_sites_with_price()
+    if not sites_data:
+        await event.edit(premium_emoji("❌ Nᴏ sɪᴛᴇs ғᴏᴜɴᴅ ᴡɪᴛʜ ᴘʀɪᴄᴇs! Rᴜɴ /sɪᴛᴇ ғɪʀsᴛ."), parse_mode='html')
+        return
+    if not selected_filter.get('all', False):
+        filtered_sites = [s['url'] for s in sites_data if selected_filter['min'] <= s.get('price', 0) < selected_filter['max']]
+        sites_to_use = filtered_sites
+    else:
+        sites_to_use = [s['url'] for s in sites_data]
+    if not sites_to_use:
+        await event.edit(premium_emoji(f"❌ Nᴏ sɪᴛᴇs ғᴏᴜɴᴅ ɪɴ ʀᴀɴɢᴇ {selected_filter['name']}!"), parse_mode='html')
+        return
+    await event.edit(premium_emoji(
+        f"🚀 Sᴛᴀʀᴛɪɴɢ ᴄʜᴇᴄᴋ ᴡɪᴛʜ ғɪʟᴛᴇʀ: {selected_filter['name']}\n\n"
+        f"📊 Sɪᴛᴇs: {len(sites_to_use)}\n💳 Cᴀʀᴅs: {len(cards)}"
+    ), parse_mode='html')
+    await start_mass_check(user_id, cards, sites_to_use, event)
+    await event.answer(f"✅ Sᴛᴀʀᴛᴇᴅ ᴄʜᴇᴄᴋ ᴡɪᴛʜ {len(sites_to_use)} sɪᴛᴇs!", alert=False)
+
+@bot.on(events.CallbackQuery(data=b"cancel_filter"))
+async def cancel_filter_callback(event):
+    user_id = event.sender_id
+    if user_id in TEMP_FILE_DATA:
+        file_data = TEMP_FILE_DATA.pop(user_id)
+        if os.path.exists(file_data['file_path']):
+            try:
+                os.remove(file_data['file_path'])
+            except:
+                pass
+    await event.edit(premium_emoji("❌ Cᴀɴᴄᴇʟʟᴇᴅ."), parse_mode='html')
+    await event.answer("✅ Cᴀɴᴄᴇʟʟᴇᴅ", alert=True)
 
 @bot.on(events.CallbackQuery(pattern=re.compile(r"shopify_export_(charged|approved):(\d+)")))
 async def shopify_export_callback(event):
@@ -2749,8 +3028,7 @@ async def shopify_export_callback(event):
         await f.write(content)
     await event.answer(f"📤 Exᴘᴏʀᴛɪɴɢ {len(cards_list)} ᴄᴀʀᴅs...", alert=False)
     await bot.send_file(
-        event.sender_id,
-        filename,
+        event.sender_id, filename,
         caption=premium_emoji(f"<b>{title}</b>\n Tᴏᴛᴀʟ: {len(cards_list)} ᴄᴀʀᴅs")
     )
     try:
@@ -2790,8 +3068,7 @@ async def shopify_export_errors_callback(event):
         await f.write(content)
     await event.answer(f"📤 Exᴘᴏʀᴛɪɴɢ {len(errors_list)} ᴄᴀʀᴅs...", alert=False)
     await bot.send_file(
-        event.sender_id,
-        filename,
+        event.sender_id, filename,
         caption=premium_emoji(f"<b>{title}</b>\n Tᴏᴛᴀʟ: {len(errors_list)} ᴄᴀʀᴅs")
     )
     try:
@@ -2821,9 +3098,7 @@ async def split_file(event):
         os.remove(file_path)
         return
     TEMP_FILE_DATA[user_id] = {
-        'cards': cards,
-        'file_path': file_path,
-        'total_cards': len(cards)
+        'cards': cards, 'file_path': file_path, 'total_cards': len(cards)
     }
     buttons = [
         [Button.inline("  100", f"split_size:100:{user_id}".encode(), style="primary", icon=5343636681473935403),
@@ -2873,7 +3148,12 @@ async def split_size_callback(event):
         except:
             pass
         await asyncio.sleep(2)
-    await event.edit(premium_emoji(f"✅ Sᴘʟɪᴛ ᴄᴏᴍᴘʟᴇᴛᴇ!\n\n📊 Tᴏᴛᴀʟ: {len(cards)} ᴄᴀʀᴅs\n📁 Fɪʟᴇs: {len(chunks)}\n📄 Cᴀʀᴅs ᴘᴇʀ ғɪʟᴇ: {chunk_size}"), parse_mode='html')
+    await event.edit(premium_emoji(
+        f"✅ Sᴘʟɪᴛ ᴄᴏᴍᴘʟᴇᴛᴇ!\n\n"
+        f"📊 Tᴏᴛᴀʟ: {len(cards)} ᴄᴀʀᴅs\n"
+        f"📁 Fɪʟᴇs: {len(chunks)}\n"
+        f"📄 Cᴀʀᴅs ᴘᴇʀ ғɪʟᴇ: {chunk_size}"
+    ), parse_mode='html')
 
 @bot.on(events.CallbackQuery(pattern=rb"split_custom:(\d+)"))
 async def split_custom_callback(event):
@@ -2909,7 +3189,9 @@ async def split_custom_callback(event):
                     os.remove(file_path)
                 except:
                     pass
-            status_msg = await msg_event.reply(premium_emoji(f"🔄 Sᴘʟɪᴛᴛɪɴɢ {len(cards)} ᴄᴀʀᴅs ɪɴᴛᴏ {chunk_size} ᴄᴀʀᴅs ᴘᴇʀ ғɪʟᴇ..."), parse_mode='html')
+            status_msg = await msg_event.reply(premium_emoji(
+                f"🔄 Sᴘʟɪᴛᴛɪɴɢ {len(cards)} ᴄᴀʀᴅs ɪɴᴛᴏ {chunk_size} ᴄᴀʀᴅs ᴘᴇʀ ғɪʟᴇ..."
+            ), parse_mode='html')
             chunks = [cards[i:i + chunk_size] for i in range(0, len(cards), chunk_size)]
             for i, chunk in enumerate(chunks, 1):
                 filename = f"cards_part_{i}_of_{len(chunks)}.txt"
@@ -2925,7 +3207,12 @@ async def split_custom_callback(event):
                 except:
                     pass
                 await asyncio.sleep(2)
-            await status_msg.edit(premium_emoji(f"✅ Sᴘʟɪᴛ ᴄᴏᴍᴘʟᴇᴛᴇ!\n\n📊 Tᴏᴛᴀʟ: {len(cards)} ᴄᴀʀᴅs\n📁 Fɪʟᴇs: {len(chunks)}\n📄 Cᴀʀᴅs ᴘᴇʀ ғɪʟᴇ: {chunk_size}"), parse_mode='html')
+            await status_msg.edit(premium_emoji(
+                f"✅ Sᴘʟɪᴛ ᴄᴏᴍᴘʟᴇᴛᴇ!\n\n"
+                f"📊 Tᴏᴛᴀʟ: {len(cards)} ᴄᴀʀᴅs\n"
+                f"📁 Fɪʟᴇs: {len(chunks)}\n"
+                f"📄 Cᴀʀᴅs ᴘᴇʀ ғɪʟᴇ: {chunk_size}"
+            ), parse_mode='html')
         except Exception as e:
             await msg_event.reply(premium_emoji(f"❌ Eʀʀᴏʀ: {e}"), parse_mode='html')
         finally:
@@ -3009,10 +3296,7 @@ async def clean_file(event):
             async with aiofiles.open(expired_filename, 'w') as f:
                 for card in expired_cards:
                     await f.write(f"{card}\n")
-            await bot.send_file(
-                user_id, expired_filename,
-                caption=f" Exᴘɪʀᴇᴅ: {len(expired_cards)}"
-            )
+            await bot.send_file(user_id, expired_filename, caption=f" Exᴘɪʀᴇᴅ: {len(expired_cards)}")
             try:
                 os.remove(expired_filename)
             except:
@@ -3022,15 +3306,17 @@ async def clean_file(event):
             async with aiofiles.open(invalid_filename, 'w') as f:
                 for line in invalid_lines:
                     await f.write(f"{line}\n")
-            await bot.send_file(
-                user_id, invalid_filename,
-                caption=f" Iɴᴠᴀʟɪᴅ: {len(invalid_lines)}"
-            )
+            await bot.send_file(user_id, invalid_filename, caption=f" Iɴᴠᴀʟɪᴅ: {len(invalid_lines)}")
             try:
                 os.remove(invalid_filename)
             except:
                 pass
-        await status_msg.edit(premium_emoji(f"✅ Cʟᴇᴀɴɪɴɢ Dᴏɴᴇ!\n\n📊 Sᴜᴍᴍᴀʀʏ:\n   ┣ ✅ Vᴀʟɪᴅ: {len(valid_cards)}\n   ┣ ⏱️ Exᴘɪʀᴇᴅ: {len(expired_cards)}\n   ┗ ❌ Iɴᴠᴀʟɪᴅ: {len(invalid_lines)}"), parse_mode='html')
+        await status_msg.edit(premium_emoji(
+            f"✅ Cʟᴇᴀɴɪɴɢ Dᴏɴᴇ!\n\n📊 Sᴜᴍᴍᴀʀʏ:\n"
+            f"   ┣ ✅ Vᴀʟɪᴅ: {len(valid_cards)}\n"
+            f"   ┣ ⏱️ Exᴘɪʀᴇᴅ: {len(expired_cards)}\n"
+            f"   ┗ ❌ Iɴᴠᴀʟɪᴅ: {len(invalid_lines)}"
+        ), parse_mode='html')
     except Exception as e:
         await status_msg.edit(premium_emoji(f"❌ Eʀʀᴏʀ: {e}"), parse_mode='html')
 
@@ -3054,7 +3340,12 @@ async def merge_files(event):
         Button.text(" CANCELM", resize=True, single_use=True)
     ]
     await event.reply(
-        premium_emoji(f"📂 Mᴇʀɢᴇ Mᴏᴅᴇ Aᴄᴛɪᴠᴀᴛᴇᴅ!\n\n⏱️ Tɪᴍᴇ Lᴇғᴛ: 10 ᴍɪɴᴜᴛᴇs\n📁 Fɪʟᴇs: 0\n💳 Cᴀʀᴅs: 0\n\nSᴇɴᴅ ᴍᴇ .ᴛxᴛ ғɪʟᴇs ᴀɴᴅ ᴘʀᴇss MERGE ᴛᴏ ғɪɴɪsʜ."),
+        premium_emoji(
+            f"📂 Mᴇʀɢᴇ Mᴏᴅᴇ Aᴄᴛɪᴠᴀᴛᴇᴅ!\n\n"
+            f"⏱️ Tɪᴍᴇ Lᴇғᴛ: 10 ᴍɪɴᴜᴛᴇs\n"
+            f"📁 Fɪʟᴇs: 0\n💳 Cᴀʀᴅs: 0\n\n"
+            f"Sᴇɴᴅ ᴍᴇ .ᴛxᴛ ғɪʟᴇs ᴀɴᴅ ᴘʀᴇss MERGE ᴛᴏ ғɪɴɪsʜ."
+        ),
         buttons=buttons, parse_mode='html'
     )
     if user_id in MERGE_TIMERS:
@@ -3168,7 +3459,12 @@ async def collect_cards(event):
         Button.text(" CANCEL", resize=True, single_use=True)
     ]
     await event.reply(
-        premium_emoji(f"📥 Cᴏʟʟᴇᴄᴛɪᴏɴ Mᴏᴅᴇ Aᴄᴛɪᴠᴀᴛᴇᴅ!\n\n⏱️ Tɪᴍᴇ Lᴇғᴛ: 10 ᴍɪɴᴜᴛᴇs\n💳 Cᴀʀᴅs: 0\n\nSᴇɴᴅ ᴍᴇ ᴄᴀʀᴅs ᴀɴᴅ ᴘʀᴇss COLLECT ᴛᴏ ғɪɴɪsʜ."),
+        premium_emoji(
+            f"📥 Cᴏʟʟᴇᴄᴛɪᴏɴ Mᴏᴅᴇ Aᴄᴛɪᴠᴀᴛᴇᴅ!\n\n"
+            f"⏱️ Tɪᴍᴇ Lᴇғᴛ: 10 ᴍɪɴᴜᴛᴇs\n"
+            f"💳 Cᴀʀᴅs: 0\n\n"
+            f"Sᴇɴᴅ ᴍᴇ ᴄᴀʀᴅs ᴀɴᴅ ᴘʀᴇss COLLECT ᴛᴏ ғɪɴɪsʜ."
+        ),
         buttons=buttons, parse_mode='html'
     )
     if user_id in COLLECT_TIMERS:
@@ -3421,7 +3717,7 @@ Exᴀᴍᴘʟᴇs:
         return
     key = parts[1].strip()
     if not key.startswith(('pk_live_', 'pk_test_', 'sk_live_', 'sk_test_')):
-        await event.reply(premium_emoji("❌ Iɴᴠᴀʟɪᴅ Sᴛʀɪᴘᴇ Kᴇʏ!\n\nMᴜsᴛ sᴛᴀʀᴛ ᴡɪᴛʜ:\n<code>pk_live_</code>, <code>pk_test_</code>, <code>sk_live_</code>, ᴏʀ <code>sk_test_</code>"), parse_mode='html')
+        await event.reply(premium_emoji("❌ Iɴᴠᴀʟɪᴅ Sᴛʀɪᴘᴇ Kᴇʏ!"), parse_mode='html')
         return
     status_msg = await event.reply(premium_emoji(f"🔄 Cʜᴇᴄᴋɪɴɢ Sᴛʀɪᴘᴇ Kᴇʏ..."), parse_mode='html')
     try:
@@ -3449,21 +3745,17 @@ Exᴀᴍᴘʟᴇs:
                 if resp.status == 200:
                     status_icon = "✅"
                     status_label = "VALID"
-                    details = f"""  • Kᴇʏ ɪs ᴀᴄᴄᴇᴘᴛᴇᴅ ʙʏ Sᴛʀɪᴘᴇ API
-  • Cᴀɴ ʙᴇ ᴜsᴇᴅ ғᴏʀ ᴛᴏᴋᴇɴ ᴄʀᴇᴀᴛɪᴏɴ
-  • Rᴇᴀᴅʏ ғᴏʀ ᴄʜᴇᴄᴋᴏᴜᴛ ɪɴᴛᴇɢʀᴀᴛɪᴏɴ"""
+                    details = "  • Kᴇʏ ɪs ᴀᴄᴄᴇᴘᴛᴇᴅ ʙʏ Sᴛʀɪᴘᴇ API"
                 elif resp.status == 401:
                     error_lower = error_msg.lower()
                     if "invalid api key" in error_lower:
                         status_icon = "❌"
                         status_label = "INVALID"
-                        details = f"  • Rᴇᴀsᴏɴ: Iɴᴠᴀʟɪᴅ API Kᴇʏ"
+                        details = "  • Rᴇᴀsᴏɴ: Iɴᴠᴀʟɪᴅ API Kᴇʏ"
                     elif "platform" in error_lower or "account" in error_lower:
                         status_icon = "⚠️"
                         status_label = "VALID (Aᴄᴄᴏᴜɴᴛ Mɪsᴍᴀᴛᴄʜ)"
-                        details = f"""  • Kᴇʏ ғᴏʀᴍᴀᴛ ɪs ᴄᴏʀʀᴇᴄᴛ
-  • Nᴇᴇᴅs <code>_stripe_account</code> ʜᴇᴀᴅᴇʀ
-  • Eʀʀᴏʀ: {error_msg[:80]}"""
+                        details = f"  • Eʀʀᴏʀ: {error_msg[:80]}"
                     else:
                         status_icon = "❌"
                         status_label = "AUTH ERROR"
@@ -3471,7 +3763,7 @@ Exᴀᴍᴘʟᴇs:
                 elif resp.status == 429:
                     status_icon = "⚠️"
                     status_label = "RATE LIMITED"
-                    details = f"  • Rᴇᴀsᴏɴ: Tᴏᴏ ᴍᴀɴʏ ʀᴇǫᴜᴇsᴛs (429)"
+                    details = "  • Rᴇᴀsᴏɴ: Tᴏᴏ ᴍᴀɴʏ ʀᴇǫᴜᴇsᴛs (429)"
                 else:
                     status_icon = "❌"
                     status_label = "UNKNOWN"
@@ -3505,11 +3797,7 @@ async def site_check(event):
         return
     parts = event.raw_text.split()
     if len(parts) != 2:
-        await event.reply(premium_emoji("""📝 Usᴀɢᴇ: <code>/scg &lt;URL&gt;</code>
-
-Exᴀᴍᴘʟᴇs:
-<code>/scg https://example.com</code>
-<code>/scg example.com</code>"""), parse_mode='html')
+        await event.reply(premium_emoji("📝 Usᴀɢᴇ: <code>/scg &lt;URL&gt;</code>"), parse_mode='html')
         return
     url = parts[1].strip()
     if not url.startswith('http'):
@@ -3582,81 +3870,47 @@ Exᴀᴍᴘʟᴇs:
 @bot.on(events.NewMessage(pattern='/fake'))
 async def fake_data(event):
     user_id = event.sender_id
-
-    # ✅ Premium check
     if not is_premium(user_id):
-        await event.reply(
-            premium_emoji("❌ Aᴄᴄᴇss Dᴇɴɪᴇᴅ\n\nOɴʟʏ ᴘʀᴇᴍɪᴜᴍ ᴜsᴇʀs ᴄᴀɴ ᴜsᴇ ᴛʜɪs."),
-            parse_mode='html'
-        )
+        await event.reply(premium_emoji("❌ Aᴄᴄᴇss Dᴇɴɪᴇᴅ\n\nOɴʟʏ ᴘʀᴇᴍɪᴜᴍ ᴜsᴇʀs ᴄᴀɴ ᴜsᴇ ᴛʜɪs."), parse_mode='html')
         return
-
     parts = event.raw_text.split()
     if len(parts) != 2:
-        await event.reply(premium_emoji("""📝 Usᴀɢᴇ: <code>/fake &lt;country_code&gt;</code>
-
-Exᴀᴍᴘʟᴇs:
-<code>/fake us</code>
-<code>/fake gb</code>
-<code>/fake fr</code>
-"""), parse_mode='html')
+        await event.reply(premium_emoji("📝 Usᴀɢᴇ: <code>/fake &lt;country_code&gt;</code>\n\nExᴀᴍᴘʟᴇs:\n<code>/fake us</code>\n<code>/fake gb</code>"), parse_mode='html')
         return
-
     country_code = parts[1].strip().lower()
-
-    # ✅ RandomUser supported countries
     supported = [
         "au","br","ca","ch","de","dk","es","fi","fr",
         "gb","ie","in","ir","mx","nl","no","nz",
         "rs","tr","ua","us"
     ]
-
     if country_code not in supported:
         country_code = "us"
-
-    status_msg = await event.reply(
-        premium_emoji(f"🔄 Gᴇɴᴇʀᴀᴛɪɴɢ ғᴀᴋᴇ ᴅᴀᴛᴀ ғᴏʀ <code>{country_code}</code>..."),
-        parse_mode='html'
-    )
-
+    status_msg = await event.reply(premium_emoji(f"🔄 Gᴇɴᴇʀᴀᴛɪɴɢ ғᴀᴋᴇ ᴅᴀᴛᴀ ғᴏʀ <code>{country_code}</code>..."), parse_mode='html')
     try:
         timeout = aiohttp.ClientTimeout(total=15)
-
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.get(f"https://randomuser.me/api/?nat={country_code}") as resp:
-
                 if resp.status != 200:
-                    await status_msg.edit(
-                        premium_emoji(f"❌ API Error: HTTP {resp.status}"),
-                        parse_mode='html'
-                    )
+                    await status_msg.edit(premium_emoji(f"❌ API Error: HTTP {resp.status}"), parse_mode='html')
                     return
-
                 data = await resp.json()
                 user = data["results"][0]
-
                 full_name = f"{user['name']['first']} {user['name']['last']}"
                 email = user["email"]
                 phone = user["phone"]
                 cell = user["cell"]
-
                 street = f"{user['location']['street']['number']} {user['location']['street']['name']}"
                 city = user["location"]["city"]
                 state = user["location"]["state"]
                 postcode = user["location"]["postcode"]
                 country_name = user["location"]["country"]
-
                 username = user["login"]["username"]
                 password = user["login"]["password"]
-
                 latitude = user["location"]["coordinates"]["latitude"]
                 longitude = user["location"]["coordinates"]["longitude"]
-
                 dob = user["dob"]["date"][:10]
                 age = user["dob"]["age"]
-
                 flag = get_flag(country_code.upper())
-
                 result = f"""∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼
      Fᴀᴋᴇ Dᴀᴛᴀ Gᴇɴᴇʀᴀᴛᴏʀ  
 ∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼
@@ -3677,19 +3931,11 @@ Exᴀᴍᴘʟᴇs:
 📅 <b>Aɢᴇ</b> ↯ <code>{age}</code>
 
 ∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼∼"""
-
                 await status_msg.edit(premium_emoji(result), parse_mode='html')
-
     except asyncio.TimeoutError:
-        await status_msg.edit(
-            premium_emoji("❌ API Timeout"),
-            parse_mode='html'
-        )
+        await status_msg.edit(premium_emoji("❌ API Timeout"), parse_mode='html')
     except Exception as e:
-        await status_msg.edit(
-            premium_emoji(f"❌ Eʀʀᴏʀ: {e}"),
-            parse_mode='html'
-        )
+        await status_msg.edit(premium_emoji(f"❌ Eʀʀᴏʀ: {e}"), parse_mode='html')
 
 @bot.on(events.NewMessage(pattern='/ip'))
 async def ip_lookup(event):
@@ -3699,12 +3945,7 @@ async def ip_lookup(event):
         return
     data = event.raw_text[4:].strip()
     if not data:
-        await event.reply(premium_emoji("""📝 Usᴀɢᴇ: <code>/ip &lt;IP_Address&gt;</code>
-
-Exᴀᴍᴘʟᴇs:
-<code>/ip 192.168.1.1</code>
-<code>/ip 8.8.8.8</code>
-"""), parse_mode='html')
+        await event.reply(premium_emoji("📝 Usᴀɢᴇ: <code>/ip &lt;IP_Address&gt;</code>"), parse_mode='html')
         return
     ip_pattern = r'((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)'
     ip_match = re.search(ip_pattern, data)
@@ -3779,12 +4020,7 @@ async def iban_lookup(event):
         return
     data = event.raw_text[6:].strip()
     if not data:
-        await event.reply(premium_emoji("""📝 Usᴀɢᴇ: <code>/iban &lt;IBAN&gt;</code>
-
-Exᴀᴍᴘʟᴇs:
-<code>/iban GB82WEST12345698765432</code>
-<code>/iban DE89370400440532013000</code>
-"""), parse_mode='html')
+        await event.reply(premium_emoji("📝 Usᴀɢᴇ: <code>/iban &lt;IBAN&gt;</code>"), parse_mode='html')
         return
     iban_pattern = r'([A-Z]{2}[ ]?[0-9]{2})(?=(?:[ ]?[A-Z0-9]){9,30}$)((?:[ ]?[A-Z0-9]{3,5}){2,7})([ ]?[A-Z0-9]{1,3})?'
     iban_match = re.search(iban_pattern, data)
@@ -3850,51 +4086,38 @@ async def test_private_channel(event):
     except Exception as e:
         await event.reply(f"❌ Error:\n<code>{e}</code>", parse_mode="html")
 
-#gk
 @bot.on(events.NewMessage(pattern='/broadcast'))
 async def broadcast_message(event):
     user_id = event.sender_id
     if user_id not in ADMIN_ID:
         return
-
     if not event.is_reply:
         await event.reply(premium_emoji("❌ Rᴇᴘʟʏ ᴛᴏ ᴀ ᴍᴇssᴀɢᴇ ᴛᴏ ʙʀᴏᴀᴅᴄᴀsᴛ."), parse_mode='html')
         return
-
     users = load_users()
     if not users:
         await event.reply(premium_emoji("❌ Nᴏ ᴜsᴇʀs ғᴏᴜɴᴅ."), parse_mode='html')
         return
-
     reply_msg = await event.get_reply_message()
     sent = 0
     failed = 0
     updated_users = []
-
     status_msg = await event.reply(
         premium_emoji(f"📢 Sᴛᴀʀᴛɪɴɢ Bʀᴏᴀᴅᴄᴀsᴛ...\n👥 Tᴏᴛᴀʟ Usᴇʀs: {len(users)}"),
         parse_mode='html'
     )
-
     for uid in users:
         try:
             uid = int(uid)
-            
-            # ✅ Telethon fix: forward_messages use karo
-            # Agar 'Forwarded from' nahi chahiye, to use: await bot.send_message(uid, reply_msg)
             await bot.send_message(uid, reply_msg)
-            
             sent += 1
             updated_users.append(str(uid))
             await asyncio.sleep(0.05)
         except Exception as e:
             failed += 1
-
-    # ✅ Blocked users ko remove karo
     async with aiofiles.open(USERS_FILE, "w") as f:
         for uid in updated_users:
             await f.write(f"{uid}\n")
-
     await status_msg.edit(
         premium_emoji(
             f"✅ Bʀᴏᴀᴅᴄᴀsᴛ Cᴏᴍᴘʟᴇᴛᴇ!\n\n"
@@ -3904,5 +4127,6 @@ async def broadcast_message(event):
         parse_mode='html'
     )
 
+# ============ RUN BOT ============
 print("✅ Bᴏᴛ sᴛᴀʀᴛᴇᴅ sᴜᴄᴄᴇssғᴜʟʟʏ!")
 bot.run_until_disconnected()
